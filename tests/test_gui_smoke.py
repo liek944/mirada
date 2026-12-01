@@ -522,3 +522,231 @@ def test_prompter_fade_clipped_to_rounded_corners(qapp, tmp_path, monkeypatch):
             assert img.pixelColor(w - 1, 0).alpha() == 0
         p.close()
     qapp.processEvents()
+
+
+class _FakeWordTracker:
+    def __init__(self, active: bool = True, word_index: int = -1) -> None:
+        self.active = active
+        self.word_index = word_index
+        self.seeks: list[int] = []
+        self.paused_calls: list[bool] = []
+
+    def seek(self, word_index: int) -> None:
+        self.seeks.append(word_index)
+        self.word_index = word_index
+
+    def set_paused(self, paused: bool) -> None:
+        self.paused_calls.append(paused)
+
+
+def test_prompter_word_tracking_eases_to_word_and_syncs_manual_seek(qapp, tmp_path, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QEnterEvent, QKeyEvent
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import FPS_MOVING, FPS_VOICE, Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(voice=True, voice_mode="words", countdown=0, hover_pause=True, notch_height=150)
+    voice = VoiceMeter()
+    voice.stream = object()
+    tracker = _FakeWordTracker(active=True, word_index=-1)
+    script = (
+        "# Inicio\n"
+        "Primera   linea   con   espacios multiples para probar el mapeo.\n"
+        + ("Oracion de relleno para generar desplazamiento vertical suficiente.\n" * 6)
+        + "# Final\n"
+        + "Ultima palabra del guion completo.\n"
+    )
+    p = Prompter(conf, script, voice, tracker=tracker)
+    assert p.using_word_tracking() is True
+    assert len(p.words) > 10
+    assert len(p.word_y) == len(p.words)
+    assert p.word_y == sorted(p.word_y)
+    assert tracker.seeks == [-1]
+
+    # 1. Sin coincidencia (-1): no avanza y baja a FPS_VOICE
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    assert p.offset == 0.0
+    assert p.timer.interval() == FPS_VOICE
+    assert tracker.paused_calls[-1] is False
+
+    # 2. Al avanzar word_index cerca del final, suaviza a FPS_MOVING y luego vuelve a FPS_VOICE
+    target_idx = len(p.words) - 3
+    expected_target = p.target_offset_for_word(target_idx)
+    assert expected_target > 20.0
+    tracker.word_index = target_idx
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    assert 0.0 < p.offset < expected_target
+    assert p.timer.interval() == FPS_MOVING
+
+    for _ in range(40):
+        p._last = time.monotonic() - 0.1
+        p.tick()
+    assert p.offset == expected_target
+    assert p.timer.interval() == FPS_VOICE
+
+    # 3. Saltos manuales sincronizan _target_offset y tracker.seek(...)
+    p.jump_section(1)
+    expected_sec1 = next(i for i, w in enumerate(p.words) if w.block_index >= p.sections[1][1]) - 1
+    assert tracker.seeks[-1] == expected_sec1
+    assert p._target_offset == p.offset
+
+    p.jump_section(0)
+    assert tracker.seeks[-1] == -1
+    assert p._target_offset == p.offset
+
+    p.handle_remote("fwd", -1)
+    assert p.offset > 0.0
+    assert p._target_offset == p.offset
+    assert tracker.seeks[-1] == p.word_index_for_offset(p.offset)
+
+    p.handle_remote("back", -1)
+    assert p.offset == 0.0
+    assert p._target_offset == 0.0
+    assert tracker.seeks[-1] == -1
+
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, -240)))
+    assert p.offset > 0.0
+    assert p._target_offset == p.offset
+    assert tracker.seeks[-1] == p.word_index_for_offset(p.offset)
+
+    p.restart()
+    assert p.offset == 0.0
+    assert p._target_offset == 0.0
+    assert tracker.seeks[-1] == -1
+
+    # 4. Pausa con Espacio o hover llama a set_paused(True) y detiene el suavizado
+    tracker.word_index = target_idx
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    paused_offset = p.offset
+    assert 0.0 < paused_offset < expected_target
+
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier))
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    assert p.paused is True
+    assert tracker.paused_calls[-1] is True
+    assert p.offset == paused_offset
+    assert p.timer.interval() == FPS_VOICE
+
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier))
+    p.enterEvent(QEnterEvent(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10)))
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    assert tracker.paused_calls[-1] is True
+    assert p.offset == paused_offset
+    assert p.timer.interval() == FPS_VOICE
+
+    p.leaveEvent(QEvent(QEvent.Type.Leave))
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    assert tracker.paused_calls[-1] is False
+    assert p.offset > paused_offset
+
+    # 5. Tecla V emite voice_toggled y delega cuando hay tracker; en modo autónomo arranca VoiceMeter
+    toggled: list[bool] = []
+    p.voice_toggled.connect(lambda: toggled.append(bool(p.conf["voice"])))
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert toggled == [False]
+    assert p.using_word_tracking() is False
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert toggled == [False, True]
+    assert p.using_word_tracking() is True
+
+    # 6. Pintado limpio sin errores con etiqueta de palabras (+ hover si aplica)
+    keys_drawn: list[str] = []
+    orig_t = p._t
+
+    def spy_t(key: str, **kw: object) -> str:
+        keys_drawn.append(key)
+        return orig_t(key, **kw)
+
+    monkeypatch.setattr(p, "_t", spy_t)
+    assert not p.grab().isNull()
+    assert "prompter.status_words" in keys_drawn
+    assert "prompter.status_voice" not in keys_drawn
+    keys_drawn.clear()
+    p.conf["language"] = "en"
+    p.hovering = True
+    assert not p.grab().isNull()
+    assert "prompter.status_words" in keys_drawn
+    assert "prompter.status_hover" in keys_drawn
+    p.hovering = False
+
+    # 7. Cambio de fuente (relayout) actualiza _target_offset cuando hay palabra activa
+    tracker.word_index = target_idx
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    old_target = p._target_offset
+    p.change_font(6)
+    assert p._target_offset == p.target_offset_for_word(target_idx)
+    assert p._target_offset != old_target
+    p.close()
+
+    # 8. Sección final sin palabras posteriores busca el último índice hablado
+    trailing_conf = load_conf()
+    trailing_conf.update(voice=True, voice_mode="words", countdown=0)
+    trailing_voice = VoiceMeter()
+    trailing_voice.stream = object()
+    trailing_tracker = _FakeWordTracker(active=True, word_index=-1)
+    p_trailing = Prompter(trailing_conf, "Uno dos tres\n# Cierre sin texto", trailing_voice, tracker=trailing_tracker)
+    p_trailing.jump_section(0)
+    assert trailing_tracker.seeks[-1] == len(p_trailing.words) - 1 == 2
+    p_trailing.close()
+
+    standalone_conf = load_conf()
+    standalone_conf.update(voice=False, countdown=0)
+    standalone_voice = VoiceMeter()
+    started: list[str] = []
+    monkeypatch.setattr(standalone_voice, "start", lambda dev="": started.append(dev) or True)
+    p_standalone = Prompter(standalone_conf, "Hola mundo", standalone_voice)
+    standalone_toggled: list[bool] = []
+    p_standalone.voice_toggled.connect(lambda: standalone_toggled.append(bool(p_standalone.conf["voice"])))
+    p_standalone.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert standalone_toggled == [True]
+    assert started == [""]
+    p_standalone.close()
+    qapp.processEvents()
+
+
+def test_prompter_word_tracking_handles_empty_and_heading_only_scripts(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for script in ("", "# Only heading\n\n# Two"):
+        conf = load_conf()
+        conf.update(voice=True, voice_mode="words", countdown=0)
+        voice = VoiceMeter()
+        voice.stream = object()
+        tracker = _FakeWordTracker(active=True, word_index=-1)
+        p = Prompter(conf, script, voice, tracker=tracker)
+        assert p.words == []
+        assert p.word_y == []
+        assert p.target_offset_for_word(0) == 0.0
+        assert p.target_offset_for_word(-1) == 0.0
+        assert p.word_index_for_offset(0.0) == -1
+        assert p.word_index_for_offset(100.0) == -1
+        p.tick()
+        p.restart()
+        p.jump_section(0)
+        p.handle_remote("fwd", -1)
+        p.handle_remote("back", -1)
+        p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, -120)))
+        assert not p.grab().isNull()
+        p.close()
+    qapp.processEvents()

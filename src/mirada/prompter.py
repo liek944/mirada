@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import math
 import time
+from bisect import bisect_left
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -18,10 +19,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QMenu, QSizeGrip, QWidget
 
+from .aligner import ScriptWord, tokenize_script
 from .audio import VoiceMeter
 from .config import APP, DEFAULTS, is_hex_color, parse_sections
 from .geometry import fit_floating, notch_rect
 from .i18n import tr
+from .speech import WordTracker
 
 # Intervalos del temporizador (ms): fluido al avanzar, más lento en reposo para
 # ahorrar batería.
@@ -46,14 +49,20 @@ def target_screen(conf: dict):
 
 class Prompter(QWidget):
     closed = Signal()
+    voice_toggled = Signal()
 
-    def __init__(self, conf: dict, text: str, voice: VoiceMeter):
+    def __init__(self, conf: dict, text: str, voice: VoiceMeter, tracker: WordTracker | None = None):
         super().__init__(None)
         self.conf = conf
         self.voice = voice
+        self.tracker = tracker
         self.text = text
         self.sections = parse_sections(text, conf.get("language", "es"))
         self.offset = 0.0
+        self._target_offset = 0.0
+        self._last_word_idx = -1
+        self.words: list[ScriptWord] = []
+        self.word_y: list[float] = []
         self.paused = False
         self.hovering = False
         self.countdown_end = 0.0
@@ -176,6 +185,7 @@ class Prompter(QWidget):
                              f'{html.escape(s)}</p>')
             else:
                 parts.append('<p style="margin:0">&nbsp;</p>')
+        self.words = tokenize_script(self.text)
         self.doc.setHtml("".join(parts))
         self.relayout()
 
@@ -196,19 +206,43 @@ class Prompter(QWidget):
         new_h = self.doc.size().height()
         heading_idx = {idx for _, idx in self.sections}
         self.section_y = []
+        block_map = {}
         block = self.doc.begin()
         i = 0
         lay = self.doc.documentLayout()
         while block.isValid():
+            top = lay.blockBoundingRect(block).top()
             if i in heading_idx:
-                self.section_y.append(lay.blockBoundingRect(block).top())
+                self.section_y.append(top)
+            block_map[i] = (block, top)
             block = block.next()
             i += 1
+        word_y: list[float] = []
+        for w in self.words:
+            entry = block_map.get(w.block_index)
+            if entry is None:
+                word_y.append(word_y[-1] if word_y else 0.0)
+                continue
+            blk, top = entry
+            blk_layout = blk.layout()
+            blk_text = blk.text()
+            if blk_layout is not None and blk_text:
+                # HTML <p> colapsa espacios repetidos; acotar char_start a block.text().
+                pos = min(w.char_start, max(0, len(blk_text) - 1))
+                line = blk_layout.lineForTextPosition(pos)
+                word_y.append(top + line.y() if line.isValid() else top)
+            else:
+                word_y.append(top)
+        self.word_y = word_y
         scale = new_h / old_h if old_h > 0 else 1.0
         if anchor and anchor[0] < len(self.section_y):
             self.offset = max(0.0, self.section_y[anchor[0]] - 4 + anchor[1] * scale)
         elif self.offset > 0:
             self.offset *= scale
+        if self.using_word_tracking() and self._last_word_idx >= 0:
+            self._target_offset = self.target_offset_for_word(self._last_word_idx)
+        else:
+            self._target_offset = self.offset
 
     # ---------- modo / geometría ----------
     def apply_mode(self):
@@ -250,10 +284,48 @@ class Prompter(QWidget):
             self.conf["float_geometry"] = [g.x(), g.y(), g.width(), g.height()]
 
     # ---------- control ----------
+    def reading_anchor(self) -> float:
+        return self.text_rect().height() * 0.22
+
+    def using_word_tracking(self) -> bool:
+        return (
+            bool(self.conf.get("voice"))
+            and self.conf.get("voice_mode") == "words"
+            and self.voice.stream is not None
+            and self.tracker is not None
+            and self.tracker.active
+        )
+
+    def target_offset_for_word(self, word_index: int) -> float:
+        if not self.word_y or word_index < 0:
+            return 0.0
+        idx = min(word_index, len(self.word_y) - 1)
+        return max(0.0, min(self.max_offset(), self.word_y[idx] - self.reading_anchor()))
+
+    def word_index_for_offset(self, offset: float) -> int:
+        if not self.word_y or offset <= 0.0:
+            return -1
+        idx = bisect_left(self.word_y, offset + self.reading_anchor() - 1e-3)
+        return min(idx, len(self.word_y)) - 1
+
+    def _word_index_for_block(self, block_index: int) -> int:
+        for idx, w in enumerate(self.words):
+            if w.block_index >= block_index:
+                return idx - 1
+        return len(self.words) - 1
+
+    def _sync_manual_offset(self, seek_index: int | None = None) -> None:
+        idx = self.word_index_for_offset(self.offset) if seek_index is None else seek_index
+        self._target_offset = self.offset
+        self._last_word_idx = idx
+        if self.tracker is not None and self.tracker.active:
+            self.tracker.seek(idx)
+
     def restart(self):
         self.offset = 0.0
         self.paused = False
         self.countdown_end = time.monotonic() + int(self.conf["countdown"])
+        self._sync_manual_offset(-1)
 
     def toggle_pause(self):
         self.paused = not self.paused
@@ -266,6 +338,8 @@ class Prompter(QWidget):
     def jump_section(self, i: int):
         if 0 <= i < len(self.section_y):
             self.offset = max(0.0, self.section_y[i] - 4)
+            block_idx = self.sections[i][1] if i < len(self.sections) else 0
+            self._sync_manual_offset(self._word_index_for_block(block_idx))
 
     def current_section(self) -> int:
         cur = -1
@@ -302,8 +376,10 @@ class Prompter(QWidget):
             self.change_speed(-10)
         elif cmd == "fwd":
             self.offset = min(self.max_offset(), self.offset + self.text_rect().height() * 0.5)
+            self._sync_manual_offset()
         elif cmd == "back":
             self.offset = max(0.0, self.offset - self.text_rect().height() * 0.5)
+            self._sync_manual_offset()
         elif cmd == "restart":
             self.restart()
         elif cmd == "section":
@@ -320,17 +396,40 @@ class Prompter(QWidget):
 
     def tick(self):
         now = time.monotonic()
-        dt = min(0.1, now - self._last)
+        dt = max(0.0, min(0.1, now - self._last))
         self._last = now
-        moving = self.moving()
-        if moving:
-            self.offset = min(self.max_offset(), self.offset + float(self.conf["speed"]) * dt)
-        if moving or now < self.countdown_end:
-            interval = FPS_MOVING
-        elif self.conf["voice"] and self.voice.stream is not None:
-            interval = FPS_VOICE
+        effective_paused = (
+            self.paused
+            or now < self.countdown_end
+            or (self.hovering and bool(self.conf["hover_pause"]))
+            or not bool(self.conf["voice"])
+        )
+        if self.tracker is not None and self.tracker.active:
+            self.tracker.set_paused(effective_paused)
+
+        if self.using_word_tracking():
+            if not effective_paused:
+                widx = self.tracker.word_index
+                if widx != self._last_word_idx and widx >= 0:
+                    self._last_word_idx = widx
+                    self._target_offset = self.target_offset_for_word(widx)
+                diff = self._target_offset - self.offset
+                if abs(diff) <= 0.5:
+                    self.offset = self._target_offset
+                else:
+                    self.offset += diff * min(1.0, 1.0 - math.exp(-8.0 * dt))
+            easing = abs(self._target_offset - self.offset) > 0.5
+            interval = FPS_MOVING if (not effective_paused and easing) or now < self.countdown_end else FPS_VOICE
         else:
-            interval = FPS_IDLE
+            moving = self.moving()
+            if moving:
+                self.offset = min(self.max_offset(), self.offset + float(self.conf["speed"]) * dt)
+            if moving or now < self.countdown_end:
+                interval = FPS_MOVING
+            elif self.conf["voice"] and self.voice.stream is not None:
+                interval = FPS_VOICE
+            else:
+                interval = FPS_IDLE
         if self.timer.interval() != interval:
             self.timer.setInterval(interval)
         self.update()
@@ -365,8 +464,9 @@ class Prompter(QWidget):
             self.restart()
         elif k == K.Key_V:
             self.conf["voice"] = not self.conf["voice"]
-            if self.conf["voice"] and self.voice.stream is None:
+            if self.tracker is None and self.conf["voice"] and self.voice.stream is None:
                 self.voice.start(self.conf["input_device"])
+            self.voice_toggled.emit()
         elif k == K.Key_M:
             self.conf["mirror"] = not self.conf["mirror"]
         elif k == K.Key_N:
@@ -385,6 +485,7 @@ class Prompter(QWidget):
     def wheelEvent(self, e):
         self.wake()
         self.offset = max(0.0, min(self.max_offset(), self.offset - e.angleDelta().y() * 0.4))
+        self._sync_manual_offset()
 
     def enterEvent(self, e):
         self.wake()
@@ -518,10 +619,13 @@ class Prompter(QWidget):
         f = QFont()
         f.setPointSize(8)
         p.setFont(f)
-        status = f"{int(c['speed'])} px/s"
-        if c["voice"]:
-            key = "prompter.status_voice" if self.voice.stream is not None else "prompter.status_no_mic"
-            status += self._t(key)
+        if self.using_word_tracking():
+            status = self._t("prompter.status_words")
+        else:
+            status = f"{int(c['speed'])} px/s"
+            if c["voice"]:
+                key = "prompter.status_voice" if self.voice.stream is not None else "prompter.status_no_mic"
+                status += self._t(key)
         if self.hovering and c["hover_pause"]:
             status += self._t("prompter.status_hover")
         p.drawText(QRectF(10, 4, w / 2, 16), Qt.AlignmentFlag.AlignLeft, status)

@@ -210,6 +210,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "prompter.menu_mirror": ("Espejo (M)", "Mirror (M)"),
     "prompter.menu_close": ("Cerrar (Esc)", "Close (Esc)"),
     "prompter.status_voice": (" · voz", " · voice"),
+    "prompter.status_words": ("palabras", "words"),
     "prompter.status_no_mic": (" · sin micrófono", " · no mic"),
     "prompter.status_hover": (" · pausa (mouse)", " · paused (mouse)"),
     "remote.title": ("Mirada remoto", "Mirada remote"),
