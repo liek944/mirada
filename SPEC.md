@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (`I18N-01` Completed; `HARDEN-01`–`HARDEN-04` Planned)  
-**Baseline Verified:** 43/43 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
+**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01` Completed; `HARDEN-02`–`HARDEN-04` Planned)  
+**Baseline Verified:** 48/48 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
 **Prior Releases:** `v0.1.0` through `v0.4.1` (`de102aa` on `main`, plus AppImage `.zsync` update info and AppStream metadata)  
-**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `1/5 COMPLETED`, `HARDEN-01` Next)
+**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `2/5 COMPLETED`, `HARDEN-02` Next)
 
 ---
 
@@ -11,7 +11,7 @@
 **What this repo does:** Mirada is a Linux desktop teleprompter (Python 3.10+ / PySide6 / NumPy / sounddevice) that displays a script in an always-on-top notch strip directly under the webcam or in a resizable floating window, advances text automatically while the user speaks using local volume tracking with 3-second noise calibration, jumps between `#` sections, and offers an optional local-Wi-Fi HTTP remote control. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
 **Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** The core geometry math, voice calibration logic, bilingual UI (`I18N-01`), and `.deb`/AppImage packaging pipelines are compact and well-tested (`43/43` green, `ruff check .` 0 errors), **but fix remaining findings #2–#5 (`HARDEN-01`, `HARDEN-02`) before tagging the next release (`v0.5.0`)** — `Prompter` leaks undisconnected `QGuiApplication`/`QScreen` lambda connections on every open/close cycle (risking `RuntimeError` crashes on display hotplug), `VoiceMeter.feed()` has a cross-thread race with `end_capture()`, `Prompter.build_doc()` injects unvalidated config colors straight into Qt HTML, and script file open/save/autosave operations lack atomic writes and `OSError` handling.  
+**Verdict:** The core geometry math, voice calibration logic, bilingual UI (`I18N-01`), prompter lifecycle/color/audio-race fixes (`HARDEN-01`), and `.deb`/AppImage packaging pipelines are compact and well-tested (`48/48` green, `ruff check .` 0 errors), **but fix remaining must-fix finding #5 (`HARDEN-02`) before tagging the next release (`v0.5.0`)** — script file open/save/autosave operations still lack atomic writes and `OSError` handling, alongside live voice settings, scroll upper-bound clamping, idle timer gating (`HARDEN-02`), and remote UX/security (`HARDEN-03`).  
 **Lean Opportunity:** Stop unconditional 5 s idle disk writes (`autosave`) and 500 ms `parse_sections()` polling when remote control is off, replace the 30-iteration per-frame fade loop in `Prompter.paintEvent()` with a single `QLinearGradient` clipped to the rounded window path, and confirm whether unused module-level aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`) are needed for compatibility.
 
 ---
@@ -42,19 +42,19 @@
    - **Fix:** Replace `(int, float)` with `int | float` (supported natively on Python 3.10+ and clean across ruff 0.6–0.12+).
    - **If we skip it:** Local lint and CI jobs using ruff 0.11.x fail immediately before tests even run.
 
-2. **Dangling screen-signal lambdas in `Prompter` leak widgets and crash on display changes** (`src/mirada/prompter.py:L59`, `L78-L88`, `L378-L382`)
+2. **[Resolved in `HARDEN-01`] Dangling screen-signal lambdas in `Prompter` leak widgets and crash on display changes** (`src/mirada/prompter.py:L59`, `L78-L88`, `L378-L382`)
    - **What this is:** Multi-monitor / panel hotplug listeners wired inside `Prompter.__init__` on `QGuiApplication` and every `QScreen`.
    - **Problem:** `Prompter` sets `WA_DeleteOnClose` (`L59`), so C++ deletes the widget when closed, yet `screenRemoved`, `primaryScreenChanged`, `geometryChanged`, and `availableGeometryChanged` are bound to anonymous Python lambdas (`lambda _s: self._schedule_apply()`) and are never disconnected in `closeEvent`. Every start/stop cycle retains a zombie closure reference to `self`, and any subsequent resolution, panel, or monitor change invokes `self._schedule_apply()` -> `self.isVisible()` on a destroyed C++ QWidget (`RuntimeError: Internal C++ object (Prompter) already deleted`).
    - **Fix:** Replace the lambdas with a bound slot method (`_on_screen_changed`), track watched screens, and disconnect all `QGuiApplication` and `QScreen` signals cleanly in `closeEvent()`.
    - **If we skip it:** Repeatedly opening/closing the prompter leaks memory and crashes Mirada the next time a laptop docks/undocks or a panel changes size.
 
-3. **PortAudio callback thread races with `VoiceMeter.end_capture()`** (`src/mirada/audio.py:L80-L86`, `L125-L126`, `L133-L135`)
+3. **[Resolved in `HARDEN-01`] PortAudio callback thread races with `VoiceMeter.end_capture()`** (`src/mirada/audio.py:L80-L86`, `L125-L126`, `L133-L135`)
    - **What this is:** Live background-noise capture used during the 3-second calibration flow in `SettingsDialog`.
    - **Problem:** `VoiceMeter._cb()` calls `self.feed()` from the PortAudio audio thread, where `if self._samples is not None: self._samples.append(lvl)` performs a non-atomic check-then-use while the Qt main thread runs `end_capture()` (`out, self._samples = self._samples or [], None`). If `end_capture()` sets `self._samples = None` between `L125` and `L126`, the callback raises `AttributeError: 'NoneType' object has no attribute 'append'` on the audio thread.
    - **Fix:** Snapshot the reference locally (`samples = self._samples`) before checking `if samples is not None: samples.append(lvl)` so capture stop is lock-free and race-free without blocking the audio callback.
    - **If we skip it:** Finishing or canceling noise calibration intermittently throws uncaught exceptions inside the PortAudio stream callback.
 
-4. **Unvalidated config colors are interpolated raw into Qt Rich Text HTML** (`src/mirada/config.py:L37-L38`, `L93-L95`, `src/mirada/prompter.py:L119-L123`)
+4. **[Resolved in `HARDEN-01`] Unvalidated config colors are interpolated raw into Qt Rich Text HTML** (`src/mirada/config.py:L37-L38`, `L93-L95`, `src/mirada/prompter.py:L119-L123`)
    - **What this is:** `text_color` and `accent_color` settings loaded from `config.json` and rendered into `QTextDocument.setHtml()`.
    - **Problem:** `sanitize()` accepts any arbitrary `str` for `text_color` and `accent_color`, and `Prompter.build_doc()` formats them directly into `<p style="color:{c['accent_color']};...">` without `#RRGGBB` validation or `html.escape()`. A corrupted or crafted `config.json` value breaks HTML styling, renders invisible text (`QColor` invalid), or injects arbitrary Qt rich-text markup.
    - **Fix:** Validate `text_color` and `accent_color` against `^#[0-9a-fA-F]{6}$` in `config.sanitize()` (falling back to `DEFAULTS`) and escape them in `build_doc()`.
@@ -100,7 +100,7 @@
     - **Fix:** Set `0o600` permissions on the temp file before `tmp.replace(path)` (and `0o700` on `config_dir()` if created).
     - **If we skip it:** Local accounts on a shared machine can read `remote_token` and control an active Mirada session.
 
-11. **Missing `None` screen guard in `target_screen()` callers and `notch_height` range mismatch (`800` vs `1200`)** (`src/mirada/prompter.py:L28-L35`, `L163-L173`, `src/mirada/settings.py:L95`, `L181-L184`, `src/mirada/config.py:L56`)
+11. **[Resolved in `HARDEN-01`] Missing `None` screen guard in `target_screen()` callers and `notch_height` range mismatch (`800` vs `1200`)** (`src/mirada/prompter.py:L28-L35`, `L163-L173`, `src/mirada/settings.py:L95`, `L181-L184`, `src/mirada/config.py:L56`)
     - **What this is:** Monitor lookup in `Prompter.apply_mode()` / `SettingsDialog.update_panel_hint()` and notch height spinbox bounds.
     - **Problem:** If `QGuiApplication.primaryScreen()` momentarily returns `None` during a monitor disconnect/headless switch, `s.geometry()` raises `AttributeError`. Separately, `config.py:L56` allows `notch_height` up to `1200`, while `settings.py:L95` caps the spinbox at `800`, silently shrinking higher configured values on Save.
     - **Fix:** Guard `if scr is None: return` in `apply_mode()` / `update_panel_hint()`, and align `SettingsDialog.nh` range with `RANGES["notch_height"]` (`(60, 1200)`).
@@ -154,7 +154,7 @@
 | Priority | ID | Work Package | Findings Covered | Effort | Status | Branch |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **1** | **I18N-01** | **Bilingual UI (`es`/`en`) Finalization, Lint Fix & Docs Sync** | #1, #6 | S | `COMPLETED` | `feat/I18N-01-bilingual-es-en-polish` |
-| **2** | **HARDEN-01** | **Prompter Lifecycle, Color Sanitization & Audio Thread Safety** | #2, #3, #4, #11 | M | `PLANNED` | `fix/HARDEN-01-lifecycle-colors-audio-race` |
+| **2** | **HARDEN-01** | **Prompter Lifecycle, Color Sanitization & Audio Thread Safety** | #2, #3, #4, #11 | M | `COMPLETED` | `fix/HARDEN-01-lifecycle-colors-audio-race` |
 | **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency** | #5, #8, #9, #12 | M | `PLANNED` | `fix/HARDEN-02-atomic-io-voice-idle` |
 | **4** | **HARDEN-03** | **Remote Control Error Honesty, Token Permissions & Disconnect UX** | #7, #10, #14 | S | `PLANNED` | `fix/HARDEN-03-remote-ux-and-security` |
 | **5** | **HARDEN-04** | **Prompter Rendering Polish & Release Readiness (`v0.5.0`)** | #13, release parity | S | `PLANNED` | `chore/HARDEN-04-render-polish-release` |
@@ -168,11 +168,11 @@
 - [x] Verify `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v`, `desktop-file-validate data/mirada.desktop`, and `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml`, then commit cleanly.
 
 ### HARDEN-01: Prompter Lifecycle, Color Sanitization & Audio Thread Safety
-- [ ] Replace anonymous screen-signal lambdas in `src/mirada/prompter.py` with bound slots, track watched `QScreen` instances, and disconnect all `QGuiApplication`/`QScreen` connections in `closeEvent()`.
-- [ ] Guard `target_screen()` callers in `src/mirada/prompter.py:apply_mode()` and `src/mirada/settings.py:update_panel_hint()` when no screen is available (`None`), and align `SettingsDialog.nh` max with `RANGES["notch_height"]` (`1200`).
-- [ ] Snapshot `samples = self._samples` inside `VoiceMeter.feed()` (`src/mirada/audio.py`) to eliminate the check-then-append race with `end_capture()`.
-- [ ] Validate `text_color` and `accent_color` as `#RRGGBB` hex in `config.sanitize()` (`src/mirada/config.py`) and HTML-escape style values in `Prompter.build_doc()` (`src/mirada/prompter.py`).
-- [ ] Add regression tests covering prompter open/close screen-signal cleanup, invalid color rejection/escaping, `notch_height` upper bound, and concurrent `feed()`/`end_capture()` safety.
+- [x] Replace anonymous screen-signal lambdas in `src/mirada/prompter.py` with bound slots, track watched `QScreen` instances, and disconnect all `QGuiApplication`/`QScreen` connections in `closeEvent()`.
+- [x] Guard `target_screen()` callers in `src/mirada/prompter.py:apply_mode()` and `src/mirada/settings.py:update_panel_hint()` when no screen is available (`None`), and align `SettingsDialog.nh` max with `RANGES["notch_height"]` (`1200`).
+- [x] Snapshot `samples = self._samples` inside `VoiceMeter.feed()` (`src/mirada/audio.py`) to eliminate the check-then-append race with `end_capture()`.
+- [x] Validate `text_color` and `accent_color` as `#RRGGBB` hex in `config.sanitize()` (`src/mirada/config.py`) and HTML-escape style values in `Prompter.build_doc()` (`src/mirada/prompter.py`).
+- [x] Add regression tests covering prompter open/close screen-signal cleanup, invalid color rejection/escaping, `notch_height` upper bound, and concurrent `feed()`/`end_capture()` safety.
 
 ### HARDEN-02: Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency
 - [ ] Make `MainWindow.save_internal()` (`src/mirada/app.py`) write `~/.config/mirada/guion.md` atomically via `.md.tmp` + `replace()` and skip writes when editor content is unchanged (`_dirty` flag).

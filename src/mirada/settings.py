@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import AUDIO_OK, CALIBRATION_SECONDS, VoiceMeter, calibrate, input_devices
+from .config import RANGES
 from .geometry import CAMERA_PRESETS, top_panel_height
 from .i18n import LANGUAGES, tr
 from .prompter import rect_tuple, target_screen
@@ -92,7 +93,9 @@ class SettingsDialog(QDialog):
         # --- tamaño ---
         self.nw = QSpinBox(); self.nw.setRange(15, 100); self.nw.setSuffix(self._t("settings.notch_w_suffix"))
         self.nw.setValue(conf["notch_width_pct"])
-        self.nh = QSpinBox(); self.nh.setRange(60, 800); self.nh.setSuffix(self._t("settings.notch_h_suffix"))
+        self.nh = QSpinBox()
+        self.nh.setRange(*RANGES["notch_height"])
+        self.nh.setSuffix(self._t("settings.notch_h_suffix"))
         self.nh.setValue(conf["notch_height"])
         row = QHBoxLayout(); row.addWidget(self.nw); row.addWidget(self.nh)
         f.addRow(self._t("settings.notch_size"), row)
@@ -180,6 +183,9 @@ class SettingsDialog(QDialog):
 
     def update_panel_hint(self, *_):
         s = target_screen({"screen": self.screen_box.currentData()})
+        if s is None:
+            self.panel_hint.clear()
+            return
         h = top_panel_height(rect_tuple(s.geometry()), rect_tuple(s.availableGeometry()))
         self.panel_hint.setText(self._t("settings.panel_detected", h=h) if h else self._t("settings.panel_none"))
 

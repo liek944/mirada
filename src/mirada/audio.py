@@ -82,8 +82,8 @@ class VoiceMeter:
         self._samples = []
 
     def end_capture(self) -> list[float]:
-        out, self._samples = self._samples or [], None
-        return out
+        samples, self._samples = self._samples, None
+        return list(samples) if samples is not None else []
 
     def set_sensitivity(self, sens: int):
         self.threshold = threshold_for(sens)
@@ -122,8 +122,9 @@ class VoiceMeter:
         """Actualiza el estado con un nivel 0..1 (separado para poder probarlo)."""
         if now is None:
             now = time.monotonic()
-        if self._samples is not None:
-            self._samples.append(lvl)
+        samples = self._samples
+        if samples is not None:
+            samples.append(lvl)
         # ataque rápido, caída lenta
         self.level = lvl if lvl > self.level else self.level * 0.85 + lvl * 0.15
         if lvl >= self.threshold:

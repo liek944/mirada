@@ -145,3 +145,94 @@ def test_switch_language_to_english(qapp, tmp_path, monkeypatch):
     assert w.editor.toPlainText() == "# My custom script\nHello"
 
     w.close()
+
+
+def test_prompter_disconnects_screen_signals_on_close(qapp, tmp_path, monkeypatch):
+    import gc
+    import warnings
+    import weakref
+
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QGuiApplication
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf["voice"] = False
+    p = Prompter(conf, "# Uno\nTexto", VoiceMeter())
+    ref = weakref.ref(p)
+    p.show()
+    assert len(p._watched_screens) >= 1
+    p._schedule_apply()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        p.close()
+        del p
+        qapp.processEvents()
+        gc.collect()
+        scr = QGuiApplication.primaryScreen()
+        assert scr is not None
+        scr.geometryChanged.emit(QRect(0, 0, 800, 600))
+        scr.availableGeometryChanged.emit(QRect(0, 0, 800, 560))
+        qapp.primaryScreenChanged.emit(scr)
+        qapp.processEvents()
+
+    assert ref() is None
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+
+def test_prompter_build_doc_rejects_and_escapes_bad_colors(qapp, tmp_path, monkeypatch):
+    from mirada.audio import VoiceMeter
+    from mirada.config import DEFAULTS, load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf["voice"] = False
+    conf["accent_color"] = '#000"><b>INJECT_HEAD</b><p style="'
+    conf["text_color"] = '#fff"><b>INJECT_BODY</b><p style="'
+    p = Prompter(conf, "# Title\nBody", VoiceMeter())
+    plain = p.doc.toPlainText()
+    assert "INJECT_HEAD" not in plain
+    assert "INJECT_BODY" not in plain
+    assert "Title" in plain and "Body" in plain
+    html_out = p.doc.toHtml().lower()
+    assert DEFAULTS["accent_color"] in html_out
+    assert DEFAULTS["text_color"] in html_out
+    p.close()
+    qapp.processEvents()
+
+
+def test_no_screen_guards_and_notch_height_range(qapp, tmp_path, monkeypatch):
+    from mirada import prompter as pr
+    from mirada import settings as st
+    from mirada.audio import VoiceMeter
+    from mirada.config import RANGES, load_conf
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf["voice"] = False
+    conf["notch_height"] = 1200
+
+    d = st.SettingsDialog(conf)
+    assert d.nh.maximum() == RANGES["notch_height"][1] == 1200
+    assert d.nh.value() == 1200
+    d.apply()
+    assert conf["notch_height"] == 1200
+
+    monkeypatch.setattr(st, "target_screen", lambda _c: None)
+    d.update_panel_hint()
+    assert d.panel_hint.text() == ""
+    d.close()
+
+    p = pr.Prompter(conf, "# Uno\nHola", VoiceMeter())
+    geom_before = p.geometry()
+    monkeypatch.setattr(pr, "target_screen", lambda _c: None)
+    p.apply_mode()
+    assert p.geometry() == geom_before
+    p.close()
+    qapp.processEvents()

@@ -69,3 +69,30 @@ def test_capture_collects_levels():
     assert v.end_capture() == [0.1, 0.2, 0.3]
     v.feed(0.4, now=2.0)
     assert v.end_capture() == []
+
+
+def test_concurrent_feed_and_end_capture():
+    import threading
+
+    v = VoiceMeter()
+    stop = threading.Event()
+    errors: list[Exception] = []
+
+    def feeder():
+        try:
+            while not stop.is_set():
+                v.feed(0.25, now=1.0)
+        except Exception as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=feeder)
+    t.start()
+    try:
+        for _ in range(400):
+            v.begin_capture()
+            out = v.end_capture()
+            assert isinstance(out, list)
+    finally:
+        stop.set()
+        t.join(timeout=5)
+    assert not errors

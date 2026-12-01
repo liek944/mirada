@@ -99,3 +99,14 @@ def test_language_option_and_translations():
         es_fields = {f for _, f, _, _ in fmt.parse(es) if f is not None}
         en_fields = {f for _, f, _, _ in fmt.parse(en) if f is not None}
         assert es_fields == en_fields, key
+
+
+def test_sanitize_validates_hex_colors():
+    valid = sanitize({"text_color": "#AbCdEf", "accent_color": "#001122"})
+    assert valid["text_color"] == "#AbCdEf"
+    assert valid["accent_color"] == "#001122"
+
+    for bad in ("red", "#fff", "#12345g", "#123456\n", '#fff"><b>x</b>', 123, None):
+        conf = sanitize({"text_color": bad, "accent_color": bad})
+        assert conf["text_color"] == DEFAULTS["text_color"]
+        assert conf["accent_color"] == DEFAULTS["accent_color"]

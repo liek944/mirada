@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -65,8 +66,13 @@ RANGES: dict[str, tuple[int, int]] = {
 MODES = ("notch", "floating")
 PANEL_MODES = ("below", "over")
 LANGUAGES = LANG_CODES
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
 SAMPLE = tr("es", "sample")
+
+
+def is_hex_color(val: object) -> bool:
+    return isinstance(val, str) and bool(_HEX_COLOR.fullmatch(val))
 
 
 def new_token() -> str:
@@ -103,6 +109,9 @@ def sanitize(raw: object) -> dict:
         conf["mode"] = DEFAULTS["mode"]
     if conf["panel_mode"] not in PANEL_MODES:
         conf["panel_mode"] = DEFAULTS["panel_mode"]
+    for key in ("text_color", "accent_color"):
+        if not is_hex_color(conf[key]):
+            conf[key] = DEFAULTS[key]
     # Códigos antiguos (cortos) se reemplazan por uno más largo.
     if len(conf["remote_token"]) < 16:
         conf["remote_token"] = new_token()

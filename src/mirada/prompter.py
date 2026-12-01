@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import QMenu, QSizeGrip, QWidget
 
 from .audio import VoiceMeter
-from .config import APP, parse_sections
+from .config import APP, DEFAULTS, is_hex_color, parse_sections
 from .geometry import fit_floating, notch_rect
 from .i18n import tr
 
@@ -74,29 +74,71 @@ class Prompter(QWidget):
         self.restart()
 
         # Reubicar si cambia un panel, la resolución o se conecta/desconecta un monitor.
-        self._relayout_pending = False
+        self._relayout_timer = QTimer(self)
+        self._relayout_timer.setSingleShot(True)
+        self._relayout_timer.setInterval(150)
+        self._relayout_timer.timeout.connect(self._delayed_apply)
+        self._watched_screens: list = []
+        self._app_connected = False
         app = QGuiApplication.instance()
-        app.screenAdded.connect(self._on_screen_added)
-        app.screenRemoved.connect(lambda _s: self._schedule_apply())
-        app.primaryScreenChanged.connect(lambda _s: self._schedule_apply())
+        if app is not None:
+            app.screenAdded.connect(self._on_screen_added)
+            app.screenRemoved.connect(self._on_screen_removed)
+            app.primaryScreenChanged.connect(self._on_screen_changed)
+            self._app_connected = True
         for s in QGuiApplication.screens():
             self._watch(s)
 
     def _watch(self, s):
-        s.geometryChanged.connect(lambda _r: self._schedule_apply())
-        s.availableGeometryChanged.connect(lambda _r: self._schedule_apply())
+        if s is None or s in self._watched_screens:
+            return
+        s.geometryChanged.connect(self._on_screen_changed)
+        s.availableGeometryChanged.connect(self._on_screen_changed)
+        self._watched_screens.append(s)
+
+    def _unwatch(self, s):
+        for attr in ("geometryChanged", "availableGeometryChanged"):
+            try:
+                getattr(s, attr).disconnect(self._on_screen_changed)
+            except (RuntimeError, TypeError):
+                pass
 
     def _on_screen_added(self, s):
         self._watch(s)
         self._schedule_apply()
 
+    def _on_screen_removed(self, s):
+        if s in self._watched_screens:
+            self._watched_screens.remove(s)
+            self._unwatch(s)
+        self._schedule_apply()
+
+    def _on_screen_changed(self, *_):
+        self._schedule_apply()
+
+    def _disconnect_screen_signals(self):
+        if self._app_connected:
+            self._app_connected = False
+            app = QGuiApplication.instance()
+            if app is not None:
+                for sig, slot in (
+                    (app.screenAdded, self._on_screen_added),
+                    (app.screenRemoved, self._on_screen_removed),
+                    (app.primaryScreenChanged, self._on_screen_changed),
+                ):
+                    try:
+                        sig.disconnect(slot)
+                    except (RuntimeError, TypeError):
+                        pass
+        screens, self._watched_screens = self._watched_screens, []
+        for s in screens:
+            self._unwatch(s)
+
     def _schedule_apply(self):
-        if not self._relayout_pending:
-            self._relayout_pending = True
-            QTimer.singleShot(150, self._delayed_apply)
+        if not self._relayout_timer.isActive():
+            self._relayout_timer.start()
 
     def _delayed_apply(self):
-        self._relayout_pending = False
         if self.isVisible():
             self.remember_geometry()
             self.apply_mode()
@@ -111,15 +153,17 @@ class Prompter(QWidget):
         opt = QTextOption()
         opt.setWrapMode(QTextOption.WrapMode.WordWrap)
         self.doc.setDefaultTextOption(opt)
+        accent = html.escape(c["accent_color"] if is_hex_color(c["accent_color"]) else DEFAULTS["accent_color"])
+        text_color = html.escape(c["text_color"] if is_hex_color(c["text_color"]) else DEFAULTS["text_color"])
         parts = []
         for line in self.text.splitlines():
             s = line.strip()
             if s.startswith("#"):
                 t = html.escape(s.lstrip("#").strip())
-                parts.append(f'<p style="color:{c["accent_color"]};font-weight:700;'
+                parts.append(f'<p style="color:{accent};font-weight:700;'
                              f'font-size:{int(c["font_size"] * 0.8)}pt;margin-top:14px">{t}</p>')
             elif s:
-                parts.append(f'<p style="color:{c["text_color"]};margin-bottom:6px">'
+                parts.append(f'<p style="color:{text_color};margin-bottom:6px">'
                              f'{html.escape(s)}</p>')
             else:
                 parts.append('<p style="margin:0">&nbsp;</p>')
@@ -161,6 +205,8 @@ class Prompter(QWidget):
     def apply_mode(self):
         c = self.conf
         scr = target_screen(c)
+        if scr is None:
+            return
         if c["mode"] == "notch":
             x, y, w, h = notch_rect(rect_tuple(scr.geometry()), rect_tuple(scr.availableGeometry()),
                                     int(c["notch_width_pct"]), int(c["notch_height"]),
@@ -378,6 +424,8 @@ class Prompter(QWidget):
     def closeEvent(self, e):
         self.remember_geometry()
         self.timer.stop()
+        self._relayout_timer.stop()
+        self._disconnect_screen_signals()
         self.closed.emit()
         super().closeEvent(e)
 
