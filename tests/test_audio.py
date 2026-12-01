@@ -127,6 +127,7 @@ def test_audio_sink_forwards_copy_and_is_thread_safe(monkeypatch):
             return FakeStream(**kwargs)
 
     monkeypatch.setattr(audio, "AUDIO_OK", True)
+    monkeypatch.setattr(audio, "np", np)
     monkeypatch.setattr(audio, "sd", FakeSD())
 
     v = VoiceMeter()
