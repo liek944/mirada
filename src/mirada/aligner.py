@@ -192,18 +192,21 @@ class ScriptAligner:
                 self._utt_consumed = end
         return self.cursor if self.cursor != start_cursor else None
 
+    def reset_utterance(self) -> None:
+        """Reinicia el estado acumulado de la frase actual sin mover el cursor."""
+        self._utt_tokens = []
+        self._utt_consumed = 0
+
     def commit_endpoint(self, text: str) -> int | None:
         """Alinea el texto final de una locución y reinicia el estado de frase."""
         result = self.feed_partial(text)
-        self._utt_tokens = []
-        self._utt_consumed = 0
+        self.reset_utterance()
         return result
 
     def seek(self, word_index: int) -> None:
         """Mueve el cursor manualmente (acotado a [-1, len(words)-1]) y limpia la frase actual."""
         self.cursor = max(-1, min(len(self.words) - 1, int(word_index)))
-        self._utt_tokens = []
-        self._utt_consumed = 0
+        self.reset_utterance()
 
     def word_index_for_block(self, block_index: int) -> int:
         """Devuelve el índice anterior a la primera palabra desde `block_index` (o el último si no hay)."""

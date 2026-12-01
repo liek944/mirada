@@ -486,8 +486,11 @@ class Prompter(QWidget):
             super().keyPressEvent(e)
 
     def wheelEvent(self, e):
+        dy = e.angleDelta().y()
+        if dy == 0:
+            return
         self.wake()
-        self.offset = max(0.0, min(self.max_offset(), self.offset - e.angleDelta().y() * 0.4))
+        self.offset = max(0.0, min(self.max_offset(), self.offset - dy * 0.4))
         self._sync_manual_offset()
 
     def enterEvent(self, e):

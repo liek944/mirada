@@ -618,6 +618,15 @@ def test_prompter_word_tracking_eases_to_word_and_syncs_manual_seek(qapp, tmp_pa
     assert p._target_offset == p.offset
     assert tracker.seeks[-1] == p.word_index_for_offset(p.offset)
 
+    # Desplazamiento horizontal (dy == 0) no debe reiniciar el tracker ni alterar offset/_target_offset
+    offset_before = p.offset
+    target_before = p._target_offset
+    seeks_before = len(tracker.seeks)
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(120, 0)))
+    assert p.offset == offset_before
+    assert p._target_offset == target_before
+    assert len(tracker.seeks) == seeks_before
+
     p.restart()
     assert p.offset == 0.0
     assert p._target_offset == 0.0
@@ -818,6 +827,8 @@ def test_prompter_word_tracking_key_v_resyncs_after_fixed_scroll(qapp, tmp_path,
 
 
 def test_words_mode_missing_model_falls_back_honestly_and_live_switches(qapp, tmp_path, monkeypatch):
+    import time
+
     from mirada import app as app_mod
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
@@ -916,6 +927,19 @@ def test_words_mode_missing_model_falls_back_honestly_and_live_switches(qapp, tm
     assert ("seek", expected_seek) in tracker_calls
     assert w.prompter._target_offset == w.prompter.offset
     assert w.prompter._last_word_idx == expected_seek
+
+    # Editar ajustes no relacionados (p. ej. bg_opacity / font_size) NO debe hacer seek ni borrar _last_word_idx.
+    advanced_idx = len(w.prompter.words) - 3
+    assert advanced_idx > expected_seek
+    w.word_tracker.word_index = advanced_idx
+    w.prompter._last = time.monotonic() - 0.02
+    w.prompter.tick()
+    assert w.prompter._last_word_idx == advanced_idx
+    tracker_calls.clear()
+    apply_changes(bg_opacity=180, font_size=34)
+    assert [c[0] for c in tracker_calls] == []
+    assert w.prompter._last_word_idx == advanced_idx
+    assert w.prompter._target_offset == w.prompter.target_offset_for_word(advanced_idx)
 
     # Cambio en vivo de idioma de voz (en -> es) reinicia word_tracker con el nuevo idioma.
     tracker_calls.clear()
@@ -1050,7 +1074,8 @@ def test_settings_dialog_voice_mode_and_cancels_download_on_close(qapp, tmp_path
     # 3. Clic en model_btn inicia descarga, emite progreso, deshabilita selectores de idioma y cancela al cerrar.
     d.model_btn.click()
     assert entered.wait(timeout=2.0)
-    for _ in range(40):
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
         qapp.processEvents()
         if "50 %" in d.model_status.text():
             break
@@ -1074,7 +1099,8 @@ def test_settings_dialog_voice_mode_and_cancels_download_on_close(qapp, tmp_path
     d2.model_btn.click()
     assert entered.wait(timeout=2.0)
     assert finished.wait(timeout=2.0)
-    for _ in range(40):
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
         qapp.processEvents()
         if "en" in installed and "Delete" in d2.model_btn.text():
             break
@@ -1094,4 +1120,49 @@ def test_settings_dialog_voice_mode_and_cancels_download_on_close(qapp, tmp_path
     assert d3.model_btn.isEnabled() is False
     assert "sherpa-onnx" in d3.model_status.text()
     d3.close()
+    qapp.processEvents()
+
+
+def test_calibration_cancel_and_restart_ignores_stale_singleshot(qapp, tmp_path, monkeypatch):
+    from mirada import settings as st
+    from mirada.config import load_conf
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(st, "AUDIO_OK", True)
+    monkeypatch.setattr(st.VoiceMeter, "start", lambda self, dev="": True)
+    monkeypatch.setattr(st.VoiceMeter, "stop", lambda self: None)
+
+    scheduled: list = []
+    monkeypatch.setattr(st.QTimer, "singleShot", staticmethod(lambda ms, fn: scheduled.append(fn)))
+
+    conf = load_conf()
+    conf.update(voice=True, voice_mode="volume")
+    d = st.SettingsDialog(conf)
+
+    d.start_calibration()
+    assert len(scheduled) == 1
+    left_after_start = d._calib_left
+
+    # Cambiar a words cancela la calibración pendiente; volver a volume y reiniciar crea nueva generación
+    d.voice_mode.setCurrentIndex(d.voice_mode.findData("words"))
+    assert d._calib_meter is None
+    d.voice_mode.setCurrentIndex(d.voice_mode.findData("volume"))
+    d.start_calibration()
+    assert len(scheduled) == 2
+    assert d._calib_left == left_after_start
+
+    # Disparar el timer obsoleto de la primera calibración no debe descontar ni re-programar
+    scheduled[0]()
+    assert d._calib_left == left_after_start
+    assert len(scheduled) == 2
+
+    # El timer activo sí avanza normalmente
+    scheduled[1]()
+    assert d._calib_left == left_after_start - 1
+    assert len(scheduled) == 3
+
+    # Al cerrar el diálogo, el timer pendiente también queda invalidado
+    d.reject()
+    scheduled[2]()
+    assert len(scheduled) == 3
     qapp.processEvents()

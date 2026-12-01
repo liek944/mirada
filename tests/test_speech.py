@@ -271,6 +271,58 @@ def test_word_tracker_pause_drains_and_seek_resets_without_stale_advance(monkeyp
     wt.shutdown()
 
 
+def test_word_tracker_pause_clears_utterance_state_for_repeated_words(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+
+    def factory(spec: ModelSpec, path: Path) -> _FakeRecognizer:
+        return _FakeRecognizer(spec, path)
+
+    wt = WordTracker()
+    assert wt.start("Welcome, welcome back", "en", recognizer_factory=factory) is True
+
+    # Habla la primera palabra como parcial sin endpoint
+    wt.push_audio(("welcome", False), 16000)
+    _wait_until(lambda: wt.word_index == 0)
+
+    # Pausar y reanudar: el stream se reinicia, así que el siguiente "welcome" debe avanzar a índice 1
+    wt.set_paused(True)
+    wt.set_paused(False)
+    wt.push_audio(("welcome", False), 16000)
+    _wait_until(lambda: wt.word_index == 1)
+
+    wt.push_audio(("welcome back", True), 16000)
+    _wait_until(lambda: wt.word_index == 2)
+    wt.shutdown()
+
+
+def test_word_tracker_create_stream_error_clears_cached_recognizer(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    calls = 0
+
+    class BrokenStreamRecognizer(_FakeRecognizer):
+        def create_stream(self) -> _FakeStream:
+            raise RuntimeError("stream init failed")
+
+    def factory(spec: ModelSpec, path: Path) -> _FakeRecognizer:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return BrokenStreamRecognizer(spec, path)
+        return _FakeRecognizer(spec, path)
+
+    wt = WordTracker()
+    assert wt.start("hello world", "en", recognizer_factory=factory) is True
+    _wait_until(lambda: wt.active is False and wt.error_code == "load_error")
+    assert "stream init failed" in wt.error
+    assert wt._recognizer is None
+    assert wt._cached_key is None
+
+    # Un nuevo start() debe reconstruir el reconocedor en lugar de reusar el roto
+    assert wt.start("hello world", "en", recognizer_factory=factory) is True
+    assert calls == 2
+    wt.shutdown()
+
+
 def test_build_recognizer_passes_expected_sherpa_args(monkeypatch, tmp_path):
     captured: dict[str, object] = {}
 

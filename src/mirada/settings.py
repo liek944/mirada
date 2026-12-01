@@ -182,6 +182,7 @@ class SettingsDialog(QDialog):
         f.addRow("", self.calib_msg)
         self._calib_meter: VoiceMeter | None = None
         self._calib_left = 0
+        self._calib_gen = 0
 
         self.voice.toggled.connect(self._update_voice_controls)
         self.voice_mode.currentIndexChanged.connect(self._update_voice_controls)
@@ -245,20 +246,22 @@ class SettingsDialog(QDialog):
         if not meter.start(self.device.currentData() or ""):
             self.show_calib(self._t("settings.calib_err", err=meter.error))
             return
+        self._calib_gen += 1
         self._calib_meter = meter
         meter.begin_capture()
         self._calib_left = int(CALIBRATION_SECONDS)
         self.calib_btn.setEnabled(False)
         self.show_calib(self._t("settings.calib_silence"))
-        self._calib_tick()
+        self._calib_tick(self._calib_gen)
 
-    def _calib_tick(self):
-        if self._calib_meter is None:       # se cerró el diálogo a mitad de la medición
+    def _calib_tick(self, gen: int | None = None):
+        if self._calib_meter is None or (gen is not None and gen != self._calib_gen):
             return
         if self._calib_left > 0:
             self.calib_btn.setText(self._t("settings.calib_measuring", left=self._calib_left))
             self._calib_left -= 1
-            QTimer.singleShot(1000, self._calib_tick)
+            tick_gen = self._calib_gen if gen is None else gen
+            QTimer.singleShot(1000, lambda g=tick_gen: self._calib_tick(g))
             return
         meter, self._calib_meter = self._calib_meter, None
         levels = meter.end_capture()
@@ -287,6 +290,7 @@ class SettingsDialog(QDialog):
         voice_on = self.voice.isChecked() and AUDIO_OK
         vol_active = voice_on and self.voice_mode.currentData() == "volume"
         if not vol_active and self._calib_meter is not None:
+            self._calib_gen += 1
             self._calib_meter.stop()
             self._calib_meter = None
             self.calib_btn.setText(self._t("settings.calib_btn"))
@@ -396,6 +400,7 @@ class SettingsDialog(QDialog):
                 self.model_status.setText(self._t("settings.model_error", err=err))
 
     def done(self, r):
+        self._calib_gen += 1
         if self._calib_meter is not None:
             self._calib_meter.stop()
             self._calib_meter = None

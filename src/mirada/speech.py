@@ -54,7 +54,7 @@ class WordTracker:
         self.word_index: int = -1
         self.last_heard: str = ""
 
-        self._queue: queue.Queue[tuple[Any, int] | object | None] = queue.Queue(maxsize=_QUEUE_MAXSIZE)
+        self._queue: queue.Queue[tuple[Any, int, int] | object | None] = queue.Queue(maxsize=_QUEUE_MAXSIZE)
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
         self._paused = threading.Event()
@@ -108,6 +108,8 @@ class WordTracker:
         target_dir = model_path(lang)
         cache_key = (lang, target_dir)
         if self._cached_key != cache_key or self._recognizer is None:
+            self._recognizer = None
+            self._cached_key = None
             builder = recognizer_factory or _build_recognizer
             try:
                 self._recognizer = builder(spec, target_dir)
@@ -145,10 +147,11 @@ class WordTracker:
 
     def push_audio(self, samples: Any, samplerate: int) -> None:
         """Encola audio de forma no bloqueante; descarta si la cola está llena o en pausa."""
+        seq = self._seek_seq
         if not self.active or self._paused.is_set() or self._stop.is_set():
             return
         try:
-            self._queue.put_nowait((samples, int(samplerate), self._seek_seq))
+            self._queue.put_nowait((samples, int(samplerate), seq))
         except queue.Full:
             pass
 
@@ -174,8 +177,13 @@ class WordTracker:
         """Pausa o reanuda la decodificación; al pausar vacía la cola y marca reinicio de stream."""
         if paused:
             if not self._paused.is_set():
-                self._paused.set()
-                self._reset_pending.set()
+                with self._state_lock:
+                    if not self._paused.is_set():
+                        self._paused.set()
+                        if self._aligner is not None:
+                            self._aligner.reset_utterance()
+                        self._seek_seq += 1
+                        self._reset_pending.set()
                 self._drain_queue()
         elif self._paused.is_set():
             self._paused.clear()
@@ -214,6 +222,9 @@ class WordTracker:
             stream = recognizer.create_stream()
         except Exception as e:
             with self._state_lock:
+                if self._recognizer is recognizer:
+                    self._recognizer = None
+                    self._cached_key = None
                 self.error_code = "load_error"
                 self.error = str(e)
                 self.active = False

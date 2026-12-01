@@ -302,14 +302,28 @@ class MainWindow(QMainWindow):
                 self.prompter.sections = parse_sections(self.prompter.text, self._lang())
                 self.prompter.build_doc()
                 self.prompter.apply_mode()
-                seek_word = self.prompter.word_index_for_offset(self.prompter.offset)
-                self._configure_audio_tracking(
-                    self.prompter.text,
-                    prev_device=old_device,
-                    seek_word=seek_word,
+                new_lang = resolve_speech_lang(self.conf["speech_lang"], self._lang())
+                already_tracking_same = (
+                    self.conf["voice"]
+                    and self.conf["voice_mode"] == "words"
+                    and self.word_tracker.active
+                    and self.word_tracker.lang == new_lang
                 )
-                self.prompter._target_offset = self.prompter.offset
-                self.prompter._last_word_idx = seek_word
+                if already_tracking_same:
+                    self._configure_audio_tracking(
+                        self.prompter.text,
+                        prev_device=old_device,
+                        seek_word=None,
+                    )
+                else:
+                    seek_word = self.prompter.word_index_for_offset(self.prompter.offset)
+                    self._configure_audio_tracking(
+                        self.prompter.text,
+                        prev_device=old_device,
+                        seek_word=seek_word,
+                    )
+                    self.prompter._target_offset = self.prompter.offset
+                    self.prompter._last_word_idx = seek_word
                 self.prompter.wake()
 
     def show_help(self):
