@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import email.message
 import hashlib
 import io
 import os
 import tarfile
 import threading
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from mirada.speech_models import (
     MODELS,
     DownloadCancelled,
     ModelSpec,
+    _HttpsOnlyRedirectHandler,
     delete_model,
     download_model,
     is_model_installed,
@@ -334,3 +337,53 @@ def test_download_rejects_bad_sha256_cancel_and_tarslip_without_leftovers(tmp_pa
         assert not outside_marker.exists()
         assert not abs_marker.exists()
         assert not dest.exists() or list(dest.iterdir()) == []
+
+
+def test_https_only_redirect_handler_and_opener(tmp_path, monkeypatch):
+    handler = _HttpsOnlyRedirectHandler()
+    req = urllib.request.Request("https://github.com/k2-fsa/sherpa-onnx/model.tar.bz2")
+
+    for bad_url in (
+        "http://insecure.example.com/model.tar.bz2",
+        "ftp://files.example.com/model.tar.bz2",
+    ):
+        fp = io.BytesIO(b"redirect")
+        with pytest.raises(ValueError, match="HTTPS"):
+            handler.redirect_request(req, fp, 302, "Found", {}, bad_url)
+        assert fp.closed is True
+
+        # También bloquea saltos intermedios dentro de OpenerDirector antes de abrir HTTP/FTP
+        opener = urllib.request.build_opener(handler)
+        headers = email.message.Message()
+        headers["Location"] = bad_url
+        hop_fp = io.BytesIO(b"redirect")
+        with pytest.raises(ValueError, match="HTTPS"):
+            opener.error("https", req, hop_fp, 302, "Found", headers)
+        assert hop_fp.closed is True
+
+    allowed_url = "https://objects.githubusercontent.com/model.tar.bz2"
+    fp_ok = io.BytesIO(b"redirect")
+    redirected_req = handler.redirect_request(req, fp_ok, 302, "Found", {}, allowed_url)
+    assert redirected_req is not None
+    assert redirected_req.full_url == allowed_url
+
+    # Con urllib.request.urlopen sin parchear, download_model usa build_opener(_HttpsOnlyRedirectHandler)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    spec = MODELS["en"]
+    valid_bytes = _build_model_tar_bz2(spec.id)
+    monkeypatch.setitem(MODELS, "en", replace(spec, sha256=hashlib.sha256(valid_bytes).hexdigest()))
+    seen_handlers: list[object] = []
+
+    class _FakeOpener:
+        def open(self, url: str, timeout: int = 30) -> _FakeResponse:
+            return _FakeResponse(valid_bytes, url)
+
+    def _fake_build_opener(*handlers: object) -> _FakeOpener:
+        seen_handlers.extend(handlers)
+        return _FakeOpener()
+
+    monkeypatch.setattr(speech_models.urllib.request, "build_opener", _fake_build_opener)
+    installed = download_model("en")
+    assert installed == model_path("en")
+    assert is_model_installed("en") is True
+    assert any(isinstance(h, _HttpsOnlyRedirectHandler) for h in seen_handlers)

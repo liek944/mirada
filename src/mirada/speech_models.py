@@ -13,6 +13,24 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 _CHUNK_SIZE = 65536
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Rechaza redirecciones fuera de HTTPS antes de abrir el siguiente salto."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not isinstance(newurl, str) or not newurl.startswith("https://"):
+            if fp is not None:
+                fp.close()
+            raise ValueError(f"Insecure redirect URL (HTTPS required): {newurl!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_model_url(url: str):
+    if urllib.request.urlopen is _STDLIB_URLOPEN:
+        return urllib.request.build_opener(_HttpsOnlyRedirectHandler()).open(url, timeout=30)
+    return urllib.request.urlopen(url, timeout=30)
 
 
 class DownloadCancelled(Exception):
@@ -228,7 +246,7 @@ def download_model(
     extract_tmp: Path | None = None
     backup_parent: Path | None = None
     try:
-        with urllib.request.urlopen(spec.url, timeout=30) as resp:
+        with _open_model_url(spec.url) as resp:
             geturl = getattr(resp, "geturl", None)
             final_url = geturl() if callable(geturl) else None
             if isinstance(final_url, str) and not final_url.startswith("https://"):
