@@ -214,3 +214,32 @@ def test_aligner_seek_and_word_index_for_block():
     assert empty_aligner.cursor == -1
     assert empty_aligner.feed_partial("anything") is None
     assert isinstance(words[0], ScriptWord)
+
+
+def test_aligner_partial_refinement_does_not_double_advance():
+    words = tokenize_script("Welcome everyone, welcome back")
+    aligner = ScriptAligner(words)
+
+    assert aligner.feed_partial("welcom") == 0
+    assert aligner.feed_partial("welcome") is None
+    assert aligner.cursor == 0
+    assert aligner.feed_partial("welcome everyone") == 1
+    assert aligner.feed_partial("welcome everyone welcom") == 2
+    assert aligner.feed_partial("welcome everyone welcome") is None
+    assert aligner.cursor == 2
+    assert aligner.feed_partial("welcome everyone welcome back") == 3
+
+    es_words = tokenize_script("Hoy hablas mucho, hablas bien")
+    es_aligner = ScriptAligner(es_words)
+    assert es_aligner.feed_partial("hoy habla") == 1
+    assert es_aligner.feed_partial("hoy hablas") is None
+    assert es_aligner.cursor == 1
+    assert es_aligner.feed_partial("hoy hablas mucho") == 2
+
+    noise_aligner = ScriptAligner(tokenize_script("Welcome everyone, welcome back"))
+    assert noise_aligner.feed_partial("um welcome") == 0
+    assert noise_aligner.feed_partial("umm welcome") is None
+    assert noise_aligner.cursor == 0
+    assert noise_aligner.feed_partial("uh welcome") is None
+    assert noise_aligner.cursor == 0
+    assert noise_aligner.feed_partial("uh welcome everyone") == 1

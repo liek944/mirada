@@ -68,6 +68,14 @@ def _levenshtein(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _same_or_refined(old: str, new: str) -> bool:
+    return (
+        old == new
+        or (min(len(old), len(new)) >= 2 and (new.startswith(old) or old.startswith(new)))
+        or word_similarity(old, new) >= _SIM_THRESHOLD
+    )
+
+
 def word_similarity(a: str, b: str) -> float:
     """Similitud normalizada 0..1; palabras de <=3 letras exigen coincidencia exacta."""
     if not a or not b:
@@ -142,12 +150,14 @@ class ScriptAligner:
     def feed_partial(self, text: str) -> int | None:
         """Procesa texto parcial acumulado del ASR y devuelve el nuevo cursor si avanzó."""
         tokens = [norm for m in _TOKEN_RE.finditer(text) if (norm := normalize_word(m.group(0)))]
-        common = 0
         limit = min(self._utt_consumed, len(tokens))
-        while common < limit and self._utt_tokens[common] == tokens[common]:
-            common += 1
+        consumed = 0
+        for i in range(limit - 1, -1, -1):
+            if _same_or_refined(self._utt_tokens[i], tokens[i]):
+                consumed = i + 1
+                break
         self._utt_tokens = tokens
-        self._utt_consumed = common
+        self._utt_consumed = consumed
 
         start_cursor = self.cursor
         for end in range(self._utt_consumed + 1, len(tokens) + 1):
