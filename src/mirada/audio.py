@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 
 try:
     import numpy as np
@@ -74,8 +75,14 @@ class VoiceMeter:
         self._last_loud = 0.0
         self.threshold = threshold_for(55)
         self.stream = None
+        self.samplerate: int = 16000
         self.error = ""
         self._samples: list[float] | None = None
+        self._audio_sink: Callable[[object, int], None] | None = None
+
+    def set_audio_sink(self, sink: Callable[[object, int], None] | None) -> None:
+        """Registra o limpia el receptor no bloqueante de copias mono de audio."""
+        self._audio_sink = sink
 
     def begin_capture(self):
         """Empieza a guardar los niveles crudos (para calibrar)."""
@@ -99,6 +106,7 @@ class VoiceMeter:
                 dev = int(device) if device.isdigit() else device
             self.stream = sd.InputStream(device=dev, channels=1, blocksize=1024,
                                          dtype="float32", callback=self._cb)
+            self.samplerate = int(round(getattr(self.stream, "samplerate", 16000) or 16000))
             self.stream.start()
             self.error = ""
             return True
@@ -134,3 +142,10 @@ class VoiceMeter:
     def _cb(self, indata, frames, t, status):
         rms = float(np.sqrt(np.mean(np.square(indata))))
         self.feed(rms_to_level(rms))
+        sink = self._audio_sink
+        if sink is not None:
+            try:
+                frame = indata[:, 0] if getattr(indata, "ndim", 1) > 1 else indata
+                sink(frame.copy(), self.samplerate)
+            except Exception:
+                pass

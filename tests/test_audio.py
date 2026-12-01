@@ -96,3 +96,102 @@ def test_concurrent_feed_and_end_capture():
         stop.set()
         t.join(timeout=5)
     assert not errors
+
+
+def test_audio_sink_forwards_copy_and_is_thread_safe(monkeypatch):
+    import threading
+
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    from mirada import audio
+
+    events: list[str] = []
+
+    class FakeStream:
+        def __init__(self, **kwargs):
+            self.samplerate = 48000.0
+            self.kwargs = kwargs
+
+        def start(self):
+            events.append(f"start:{v.samplerate}")
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    class FakeSD:
+        def InputStream(self, **kwargs):
+            return FakeStream(**kwargs)
+
+    monkeypatch.setattr(audio, "AUDIO_OK", True)
+    monkeypatch.setattr(audio, "sd", FakeSD())
+
+    v = VoiceMeter()
+    assert v.samplerate == 16000
+    assert v.start() is True
+    assert v.samplerate == 48000
+    assert events == ["start:48000"]
+
+    received: list[tuple[object, int]] = []
+    v.set_audio_sink(lambda chunk, sr: received.append((chunk, sr)))
+
+    buf_2d = np.linspace(-0.5, 0.5, 64, dtype=np.float32).reshape(64, 1)
+    expected = buf_2d[:, 0].copy()
+    v._cb(buf_2d, 64, None, None)
+    buf_2d[:, 0] = 9.0  # mutar el búfer original no debe afectar la copia entregada
+
+    assert len(received) == 1
+    chunk, sr = received[0]
+    assert sr == 48000
+    assert chunk.ndim == 1
+    assert chunk.flags["C_CONTIGUOUS"]
+    assert np.allclose(chunk, expected)
+
+    # También debe manejar entradas multicanal no contiguas o arreglos 1D
+    received.clear()
+    buf_stereo = np.arange(32, dtype=np.float32).reshape(16, 2)
+    v._cb(buf_stereo, 16, None, None)
+    assert received[0][0].ndim == 1
+    assert received[0][0].flags["C_CONTIGUOUS"]
+    assert np.array_equal(received[0][0], buf_stereo[:, 0])
+
+    received.clear()
+    buf_1d = np.arange(16, dtype=np.float32)
+    v._cb(buf_1d, 16, None, None)
+    assert received[0][0].ndim == 1
+    assert np.array_equal(received[0][0], buf_1d)
+
+    # Una excepción en el sink nunca debe tumbar el callback ni impedir feed()
+    def failing_sink(_chunk, _sr):
+        raise RuntimeError("sink error")
+
+    v.level = 0.0
+    v.set_audio_sink(failing_sink)
+    v._cb(np.full((64, 1), 0.5, dtype=np.float32), 64, None, None)
+    assert v.level > 0.0
+
+    # Alternar set_audio_sink concurrentemente con _cb no debe lanzar errores
+    stop = threading.Event()
+    errors: list[Exception] = []
+    sample_buf = np.zeros((32, 1), dtype=np.float32)
+
+    def cb_loop():
+        try:
+            while not stop.is_set():
+                v._cb(sample_buf, 32, None, None)
+        except Exception as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=cb_loop)
+    t.start()
+    try:
+        for i in range(400):
+            v.set_audio_sink((lambda _c, _s: None) if i % 2 == 0 else None)
+    finally:
+        stop.set()
+        t.join(timeout=5)
+    assert not errors
+    v.stop()
