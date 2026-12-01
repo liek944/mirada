@@ -240,6 +240,21 @@ def test_aligner_partial_refinement_does_not_double_advance():
     assert noise_aligner.feed_partial("um welcome") == 0
     assert noise_aligner.feed_partial("umm welcome") is None
     assert noise_aligner.cursor == 0
+    assert noise_aligner.feed_partial("welcome") is None
+    assert noise_aligner.cursor == 0
+    assert noise_aligner.feed_partial("um welcome") is None
+    assert noise_aligner.cursor == 0
     assert noise_aligner.feed_partial("uh welcome") is None
     assert noise_aligner.cursor == 0
     assert noise_aligner.feed_partial("uh welcome everyone") == 1
+
+    # Divergent earlier tokens must not be skipped when only a trailing token matches
+    div_aligner = ScriptAligner(tokenize_script("Welcome here. Now please welcome everyone."))
+    assert div_aligner.feed_partial("we will welcome") == 0
+    assert div_aligner.feed_partial("now please welcome") == 4
+
+    # Distinct new words sharing a short-word prefix (e.g. "to" vs "today") must not be swallowed
+    prefix_aligner = ScriptAligner(tokenize_script("Go to today's event"))
+    assert prefix_aligner.feed_partial("go to") == 1
+    assert prefix_aligner.feed_partial("go today") == 2
+    assert prefix_aligner.feed_partial("go today event") == 3

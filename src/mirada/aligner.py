@@ -68,12 +68,21 @@ def _levenshtein(a: str, b: str) -> int:
     return prev[-1]
 
 
-def _same_or_refined(old: str, new: str) -> bool:
-    return (
-        old == new
-        or (min(len(old), len(new)) >= 2 and (new.startswith(old) or old.startswith(new)))
-        or word_similarity(old, new) >= _SIM_THRESHOLD
-    )
+def _is_refinement(old: str, new: str) -> bool:
+    return old == new or word_similarity(old, new) >= _SIM_THRESHOLD
+
+
+def _prefix_within_one_edit(a: list[str], b: list[str]) -> bool:
+    if abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < len(a) and i < len(b) and a[i] == b[i]:
+        i += 1
+    if len(a) == len(b):
+        return a[i + 1:] == b[i + 1:]
+    if len(a) < len(b):
+        return a[i:] == b[i + 1:]
+    return a[i + 1:] == b[i:]
 
 
 def word_similarity(a: str, b: str) -> float:
@@ -147,17 +156,33 @@ class ScriptAligner:
                 return idx
         return None
 
+    def _consumed_prefix(self, tokens: list[str]) -> int:
+        if self._utt_consumed == 0:
+            return 0
+        limit = min(self._utt_consumed, len(tokens))
+        common = 0
+        while common < limit and self._utt_tokens[common] == tokens[common]:
+            common += 1
+        if common == self._utt_consumed:
+            return common
+        last_idx = self._utt_consumed - 1
+        last_tok = self._utt_tokens[last_idx]
+        if common == last_idx and common < len(tokens) and _is_refinement(last_tok, tokens[common]):
+            return self._utt_consumed
+        for j in (last_idx, last_idx + 1, last_idx - 1):
+            if (
+                0 <= j < len(tokens)
+                and _is_refinement(last_tok, tokens[j])
+                and _prefix_within_one_edit(self._utt_tokens[:last_idx], tokens[:j])
+            ):
+                return j + 1
+        return common
+
     def feed_partial(self, text: str) -> int | None:
         """Procesa texto parcial acumulado del ASR y devuelve el nuevo cursor si avanzó."""
         tokens = [norm for m in _TOKEN_RE.finditer(text) if (norm := normalize_word(m.group(0)))]
-        limit = min(self._utt_consumed, len(tokens))
-        consumed = 0
-        for i in range(limit - 1, -1, -1):
-            if _same_or_refined(self._utt_tokens[i], tokens[i]):
-                consumed = i + 1
-                break
+        self._utt_consumed = self._consumed_prefix(tokens)
         self._utt_tokens = tokens
-        self._utt_consumed = consumed
 
         start_cursor = self.cursor
         for end in range(self._utt_consumed + 1, len(tokens) + 1):
