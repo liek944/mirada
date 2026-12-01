@@ -424,6 +424,7 @@ class Prompter(QWidget):
             moving = self.moving()
             if moving:
                 self.offset = min(self.max_offset(), self.offset + float(self.conf["speed"]) * dt)
+            self._target_offset = self.offset
             if moving or now < self.countdown_end:
                 interval = FPS_MOVING
             elif self.conf["voice"] and self.voice.stream is not None:
@@ -467,6 +468,8 @@ class Prompter(QWidget):
             if self.tracker is None and self.conf["voice"] and self.voice.stream is None:
                 self.voice.start(self.conf["input_device"])
             self.voice_toggled.emit()
+            if self.conf["voice"]:
+                self._sync_manual_offset()
         elif k == K.Key_M:
             self.conf["mirror"] = not self.conf["mirror"]
         elif k == K.Key_N:

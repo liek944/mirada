@@ -750,3 +750,68 @@ def test_prompter_word_tracking_handles_empty_and_heading_only_scripts(qapp, tmp
         assert not p.grab().isNull()
         p.close()
     qapp.processEvents()
+
+
+def test_prompter_word_tracking_key_v_resyncs_after_fixed_scroll(qapp, tmp_path, monkeypatch):
+    import time
+
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(voice=True, voice_mode="words", countdown=0, speed=200, notch_height=120)
+    voice = VoiceMeter()
+    voice.stream = object()
+    tracker = _FakeWordTracker(active=True, word_index=-1)
+    script = "# Inicio\n" + ("Linea de texto con varias palabras para avanzar.\n" * 12)
+    p = Prompter(conf, script, voice, tracker=tracker)
+
+    def on_voice_toggled():
+        tracker.active = bool(p.conf["voice"])
+        if tracker.active:
+            tracker.word_index = -1
+
+    p.voice_toggled.connect(on_voice_toggled)
+
+    # Avanza primero por palabras a una posición intermedia
+    start_word = 15
+    tracker.word_index = start_word
+    for _ in range(40):
+        p._last = time.monotonic() - 0.1
+        p.tick()
+    settled_offset = p.offset
+    assert settled_offset > 0.0
+
+    # Desactiva voz con V y deja avanzar a velocidad fija
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert p.conf["voice"] is False
+    for _ in range(10):
+        p._last = time.monotonic() - 0.1
+        p.tick()
+    scrolled_offset = p.offset
+    assert scrolled_offset > settled_offset + 20.0
+    expected_seek = p.word_index_for_offset(scrolled_offset)
+    assert expected_seek > start_word
+
+    # Reactiva voz con V: debe sincronizar _target_offset y llamar tracker.seek para el viewport actual
+    seeks_before = len(tracker.seeks)
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert p.conf["voice"] is True
+    assert p.using_word_tracking() is True
+    assert len(tracker.seeks) == seeks_before + 1
+    assert tracker.seeks[-1] == expected_seek
+    assert p._target_offset == scrolled_offset
+
+    # Los ticks siguientes no deben retroceder el offset
+    for _ in range(5):
+        p._last = time.monotonic() - 0.1
+        p.tick()
+        assert p.offset == scrolled_offset
+
+    p.close()
+    qapp.processEvents()
