@@ -494,3 +494,31 @@ def test_remote_port_error_shown_as_error_not_url(qapp, tmp_path, monkeypatch):
         assert w.remote.error == ""
         assert "Remote error:" not in w.status.currentMessage()
         w.close()
+
+
+def test_prompter_fade_clipped_to_rounded_corners(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for mode, height in (("notch", 60), ("notch", 150), ("floating", 200)):
+        conf = load_conf()
+        conf.update(voice=False, countdown=0, mode=mode, notch_height=height, float_geometry=[20, 20, 400, height])
+        p = Prompter(conf, "# Uno\n" + ("Texto largo de prueba.\n" * 6), VoiceMeter())
+        w, h = p.width(), p.height()
+        img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        p.render(img)
+
+        assert img.pixelColor(0, h - 1).alpha() == 0
+        assert img.pixelColor(w - 1, h - 1).alpha() == 0
+        assert img.pixelColor(w // 2, h // 2).alpha() > 0
+        if mode == "floating":
+            assert img.pixelColor(0, 0).alpha() == 0
+            assert img.pixelColor(w - 1, 0).alpha() == 0
+        p.close()
+    qapp.processEvents()

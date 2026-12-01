@@ -36,7 +36,7 @@ class SettingsDialog(QDialog):
     def __init__(self, conf: dict, parent=None):
         super().__init__(parent)
         self.conf = conf
-        self._lang = conf.get("language", "es")
+        self._lang = conf.get("language", "es")  # idioma fijo durante el diálogo; aplica al aceptar
         self.setWindowTitle(self._t("settings.title"))
         f = QFormLayout(self)
 

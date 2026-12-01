@@ -64,9 +64,6 @@ def remote_page(lang: str = "es") -> str:
     )
 
 
-REMOTE_PAGE = remote_page("es")
-
-
 def local_ip() -> str:
     """IP de la interfaz con ruta por defecto (no envía paquetes)."""
     try:

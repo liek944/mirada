@@ -17,8 +17,6 @@ from .prompter import Prompter
 from .remote import RemoteBridge
 from .settings import SettingsDialog
 
-HELP = tr("es", "help.body")
-
 
 class MainWindow(QMainWindow):
     def __init__(self):

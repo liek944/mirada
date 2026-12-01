@@ -68,8 +68,6 @@ PANEL_MODES = ("below", "over")
 LANGUAGES = LANG_CODES
 _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
-SAMPLE = tr("es", "sample")
-
 
 def is_hex_color(val: object) -> bool:
     return isinstance(val, str) and bool(_HEX_COLOR.fullmatch(val))

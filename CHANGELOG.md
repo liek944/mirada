@@ -1,10 +1,17 @@
 # Cambios
 
-## Sin publicar
+## 0.5.0 — 2026-12-01
 
 - **Interfaz bilingüe (español / inglés)**: selector de idioma en Ajustes que traduce editor, ajustes, prompter, ayuda y control remoto sin sobreescribir guiones editados.
 - **AppImage actualizable**: el AppImage trae información de actualización y cada versión publica su `.zsync`, así que se puede actualizar con [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) o Gear Lever descargando solo lo que cambió.
 - **Metadatos AppStream** (`io.github.jleiva831.mirada.metainfo.xml`) en el `.deb` y el AppImage: los centros de software y catálogos de AppImage muestran descripción, capturas y versiones.
+- **Estabilidad y seguridad**:
+  - Guardado atómico de `guion.md` solo cuando hay cambios y avisos claros ante errores al abrir o guardar archivos.
+  - Permisos `0600` en `config.json` para proteger el código del control remoto; validación `#RRGGBB` y escape HTML de colores en el prompter.
+  - Desconexión limpia de señales de pantalla al cerrar el prompter, protección sin pantalla activa, altura del notch hasta `1200` px y corrección de carrera en la calibración de audio.
+  - Cambios de voz/micrófono en Ajustes aplicados en vivo con el prompter abierto, límite de desplazamiento en rueda y remoto, y temporizador remoto activo solo cuando el servidor está encendido.
+  - Control remoto: aviso de desconexión en el teléfono y errores de puerto mostrados como error en lugar de URL.
+  - Degradado inferior del prompter dibujado con un único `QLinearGradient` recortado a las esquinas redondeadas.
 - El lanzador ya no declara dos categorías principales, que podían hacer aparecer Mirada dos veces en el menú.
 
 ## 0.4.1 — 2026-11-26

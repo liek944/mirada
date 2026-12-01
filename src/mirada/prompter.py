@@ -6,7 +6,16 @@ import math
 import time
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QTextDocument, QTextOption
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QGuiApplication,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QTextDocument,
+    QTextOption,
+)
 from PySide6.QtWidgets import QMenu, QSizeGrip, QWidget
 
 from .audio import VoiceMeter
@@ -480,10 +489,14 @@ class Prompter(QWidget):
         p.restore()
 
         # degradado inferior para suavizar el corte
-        grad_h = min(30, tr.height() / 3)
-        for i in range(int(grad_h)):
-            a = int(c["bg_opacity"] * (i / grad_h))
-            p.fillRect(QRectF(0, tr.bottom() - grad_h + i, w, 1), QColor(8, 8, 10, a))
+        grad_h = min(30.0, tr.height() / 3)
+        grad = QLinearGradient(0, tr.bottom() - grad_h, 0, tr.bottom())
+        grad.setColorAt(0.0, QColor(8, 8, 10, 0))
+        grad.setColorAt(1.0, bg)
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(QRectF(0, tr.bottom() - grad_h, w, grad_h), grad)
+        p.restore()
 
         # icono de pausa / reproducción
         pr = self.pause_rect()

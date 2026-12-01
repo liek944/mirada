@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01`, `HARDEN-02`, `HARDEN-03` Completed; `HARDEN-04` Planned)  
-**Baseline Verified:** 57/57 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `37 passed, 2 skipped` without PySide6), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
-**Prior Releases:** `v0.1.0` through `v0.4.1` (`de102aa` on `main`, plus AppImage `.zsync` update info and AppStream metadata)  
-**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `4/5 COMPLETED`, `HARDEN-04` Next)
+**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01` through `HARDEN-04` Completed)  
+**Baseline Verified:** 58/58 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `37 passed, 2 skipped` without PySide6), `ruff check .` passing with 0 errors, `uv build` (`mirada-0.5.0` sdist + wheel) passing, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
+**Prior Releases:** `v0.1.0` through `v0.4.1` (`de102aa` on `main`, plus AppImage `.zsync` update info and AppStream metadata; `v0.5.0` release metadata prepared on `chore/HARDEN-04-render-polish-release`)  
+**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `5/5 COMPLETED`)
 
 ---
 
@@ -11,8 +11,8 @@
 **What this repo does:** Mirada is a Linux desktop teleprompter (Python 3.10+ / PySide6 / NumPy / sounddevice) that displays a script in an always-on-top notch strip directly under the webcam or in a resizable floating window, advances text automatically while the user speaks using local volume tracking with 3-second noise calibration, jumps between `#` sections, and offers an optional local-Wi-Fi HTTP remote control. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
 **Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** All 6 Must-Fix audit items (#1–#6), bilingual UI (`I18N-01`), prompter lifecycle/color/audio-race fixes (`HARDEN-01`), atomic/dirty script autosave, `OSError`-safe file dialogs, live voice settings, scroll clamping, and idle remote timer gating (`HARDEN-02`), and remote UX/security (`HARDEN-03`: error honesty, `0600` config permissions, localized disconnect notice, `pytest.importorskip` in `test_remote.py`) are complete and verified (`57/57` green, `ruff check .` 0 errors). Remaining before tagging `v0.5.0`: prompter render polish and release parity (`HARDEN-04`).  
-**Lean Opportunity:** Replace the 30-iteration per-frame fade loop in `Prompter.paintEvent()` with a single `QLinearGradient` clipped to the rounded window path, and confirm whether unused module-level aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`) are needed for compatibility (`HARDEN-04`).
+**Verdict:** All Round 1 work packages (`I18N-01`, `HARDEN-01` through `HARDEN-04`) and all 14 audit findings (#1–#14) are complete and verified (`58/58` green, `ruff check .` 0 errors, `uv build` clean, AppStream/desktop/changelog synced to `v0.5.0`). Ready to merge and tag `v0.5.0`.  
+**Lean Opportunity:** Completed in `HARDEN-04` — replaced the 30-strip per-frame fade loop in `Prompter.paintEvent()` with a single clipped `QLinearGradient` and removed unused module-level legacy aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`).
 
 ---
 
@@ -116,7 +116,7 @@
 
 ### Nice to Have
 
-13. **Bottom fade gradient paints 30 unclipped 1 px strips per frame outside rounded notch corners** (`src/mirada/prompter.py:L395-L408`, `L432-L437`)
+13. **[Resolved in `HARDEN-04`] Bottom fade gradient paints 30 unclipped 1 px strips per frame outside rounded notch corners** (`src/mirada/prompter.py:L395-L408`, `L432-L437`)
     - **What this is:** Soft bottom fade drawn over scrolled text inside `Prompter.paintEvent()`.
     - **Problem:** `for i in range(int(grad_h)): p.fillRect(...)` issues up to 30 separate rectangle draw calls per frame at 60 FPS and paints full width (`0..w`) without clipping to the rounded notch/floating `QPainterPath`, slightly darkening the transparent corner pixels.
     - **Fix:** Clip to `path` and draw a single `QLinearGradient` rectangle.
@@ -128,7 +128,7 @@
     - **Fix:** Display a localized disconnected status message in `catch(e)` on the remote page, and use `pytest.importorskip("PySide6.QtCore")` in `tests/test_remote.py`.
     - **If we skip it:** Phone users cannot tell whether the remote lost connection, and headless pure-Python test runs fail collection instead of skipping Qt tests cleanly.
 
-*(2 smaller notes: backward-compat constants `HELP` in `src/mirada/app.py:L20`, `SAMPLE` in `src/mirada/config.py:L69`, and `REMOTE_PAGE` in `src/mirada/remote.py:L66` have zero internal callers after `I18N-01` — keep or deprecate deliberately; `SettingsDialog` calibration messages use `self._lang` captured at dialog open rather than the currently selected dropdown language.)*
+*(2 smaller notes — resolved in `HARDEN-04`: unused legacy constants `HELP`, `SAMPLE`, and `REMOTE_PAGE` had zero internal or packaging callers and were removed; `SettingsDialog` intentionally keeps `self._lang` fixed for the dialog lifetime so all labels, panel hints, and calibration messages stay in one consistent language until OK applies the new language.)*
 
 ---
 
@@ -157,7 +157,7 @@
 | **2** | **HARDEN-01** | **Prompter Lifecycle, Color Sanitization & Audio Thread Safety** | #2, #3, #4, #11 | M | `COMPLETED` | `fix/HARDEN-01-lifecycle-colors-audio-race` |
 | **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency** | #5, #8, #9, #12 | M | `COMPLETED` | `fix/HARDEN-02-atomic-io-voice-idle` |
 | **4** | **HARDEN-03** | **Remote Control Error Honesty, Token Permissions & Disconnect UX** | #7, #10, #14 | S | `COMPLETED` | `fix/HARDEN-03-remote-ux-and-security` |
-| **5** | **HARDEN-04** | **Prompter Rendering Polish & Release Readiness (`v0.5.0`)** | #13, release parity | S | `PLANNED` | `chore/HARDEN-04-render-polish-release` |
+| **5** | **HARDEN-04** | **Prompter Rendering Polish & Release Readiness (`v0.5.0`)** | #13, release parity | S | `COMPLETED` | `chore/HARDEN-04-render-polish-release` |
 
 ### I18N-01: Bilingual UI (`es`/`en`) Finalization, Lint Fix & Docs Sync
 - [x] Add Qt-free translation catalog `src/mirada/i18n.py` (`LANGUAGES`, `LANG_CODES`, `TEXTS`, `tr()`) covering all Spanish (`es`) and English (`en`) UI, help, sample script, and remote strings.
@@ -189,6 +189,6 @@
 - [x] Switch `tests/test_remote.py` to `pytest.importorskip("PySide6.QtCore")` and add regression tests for port-conflict error separation, `0600` config permissions, and localized disconnect text.
 
 ### HARDEN-04: Prompter Rendering Polish & Release Readiness (`v0.5.0`)
-- [ ] Replace the per-pixel bottom fade loop in `Prompter.paintEvent()` (`src/mirada/prompter.py:L432-L437`) with a single `QLinearGradient` clipped to the rounded background `QPainterPath`.
-- [ ] Review module-level legacy constants (`HELP`, `SAMPLE`, `REMOTE_PAGE`) and `SettingsDialog` live calibration language consistency; document or clean up safely.
-- [ ] Prepare release parity (when ready to bump version): synchronize `src/mirada/__init__.py:__version__`, `CHANGELOG.md`, and `data/io.github.jleiva831.mirada.metainfo.xml` `<release>` entry, and verify `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v`, `python -m build`, `desktop-file-validate`, `appstreamcli validate --no-net`, and `shellcheck`.
+- [x] Replace the per-pixel bottom fade loop in `Prompter.paintEvent()` (`src/mirada/prompter.py`) with a single `QLinearGradient` clipped to the rounded background `QPainterPath`, verified by corner-alpha smoke test (`tests/test_gui_smoke.py::test_prompter_fade_clipped_to_rounded_corners`).
+- [x] Review module-level legacy constants (`HELP`, `SAMPLE`, `REMOTE_PAGE`) and `SettingsDialog` live calibration language consistency: removed the 3 unused aliases (`app.py`, `config.py`, `remote.py`) and documented `SettingsDialog._lang` as intentionally fixed until accepted (`settings.py`).
+- [x] Prepare release parity for `v0.5.0`: synchronized `src/mirada/__init__.py:__version__`, `CHANGELOG.md`, and `data/io.github.jleiva831.mirada.metainfo.xml` `<release>` entry, and verified `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` (`58/58`), `uv build` (`mirada-0.5.0` sdist + wheel), `desktop-file-validate`, and `appstreamcli validate --no-net` (`shellcheck` not installed locally; packaging scripts untouched).
