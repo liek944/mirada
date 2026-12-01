@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01` through `HARDEN-04` Completed)  
+**Updated:** 2026-12-01 (Round 1 Completed; Round 2 `SPEECH-01` Specified)  
 **Baseline Verified:** 58/58 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `37 passed, 2 skipped` without PySide6), `ruff check .` passing with 0 errors, `uv build` (`mirada-0.5.0` sdist + wheel) passing, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
-**Prior Releases:** `v0.1.0` through `v0.4.1` (`de102aa` on `main`, plus AppImage `.zsync` update info and AppStream metadata; `v0.5.0` release metadata prepared on `chore/HARDEN-04-render-polish-release`)  
-**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `5/5 COMPLETED`)
+**Prior Releases:** `v0.1.0` through `v0.4.1`, plus `v0.5.0` landed on `main` (`69364c2`)  
+**Active Roadmap:** Round 2 — Offline Word-Tracking Teleprompter (`SPEECH-01`, `PLANNED`; Round 1 `I18N-01`, `HARDEN-01`–`HARDEN-04` `5/5 COMPLETED`)
 
 ---
 
@@ -23,7 +23,10 @@
 | `src/mirada/config.py` | Yes | XDG paths (`~/.config/mirada/{config.json,guion.md}`), `DEFAULTS`, `RANGES`, `sanitize()`, atomic `save_conf()`, `load_conf()`, `parse_sections()`, `reading_minutes()`. |
 | `src/mirada/i18n.py` | Yes | Bilingual Spanish/English catalog (`LANGUAGES`, `LANG_CODES`, `TEXTS`, `tr()`). |
 | `src/mirada/geometry.py` | Yes | Pure screen math (`top_panel_height()`, `notch_rect()`, `intersection_area()`, `fit_floating()`, `CAMERA_PRESETS`) on `(x, y, w, h)` tuples. |
-| `src/mirada/audio.py` | Yes | Optional `numpy` + `sounddevice` import (`AUDIO_OK` fallback), `threshold_for()`, `sensitivity_for_threshold()`, P90 `calibrate()`, `rms_to_level()`, and `VoiceMeter` (PortAudio callback thread). |
+| `src/mirada/audio.py` | Yes | Optional `numpy` + `sounddevice` import (`AUDIO_OK` fallback), `threshold_for()`, `sensitivity_for_threshold()`, P90 `calibrate()`, `rms_to_level()`, and `VoiceMeter` (PortAudio callback thread with optional lock-free non-blocking audio sink). |
+| `src/mirada/aligner.py` | Yes | *(Round 2 `SPEECH-01`)* Pure-Python script tokenizer (`ScriptWord`, `normalize_word()`, `tokenize_script()`), fuzzy edit-similarity, and monotonic sliding-window `ScriptAligner` immune to stray/noise words. |
+| `src/mirada/speech_models.py` | Yes | *(Round 2 `SPEECH-01`)* XDG data-dir model catalog (`MODELS` for `en`/`es` streaming Zipformer models), HTTPS + SHA-256 verified downloader with cancel/progress, and TarSlip-safe atomic extraction. |
+| `src/mirada/speech.py` | Yes | *(Round 2 `SPEECH-01`)* Optional `sherpa_onnx` import (`SPEECH_OK` fallback) and `WordTracker` daemon worker consuming audio chunks from a bounded queue, decoding streaming ASR, and updating `ScriptAligner`. |
 | `src/mirada/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
 | `src/mirada/settings.py` | No | `SettingsDialog(QDialog)` covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector, countdown, hover pause, mirror, and remote port. |
 | `src/mirada/remote.py` | No | `RemoteBridge(QObject)` running stdlib `ThreadingHTTPServer` on a daemon thread, constant-time token auth (`secrets.compare_digest`), `COMMANDS` allowlist, localized mobile HTML UI (`remote_page()`). |
@@ -140,12 +143,13 @@
 
 ---
 
-## Design Constraints (Zero New Dependencies)
+## Design Constraints
 
-- Use Python 3.10+ stdlib and existing dependencies (`PySide6-Essentials`, `numpy`, `sounddevice`) only — zero new runtime or dev packages.
-- Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, and `i18n.py`.
-- Keep existing `~/.config/mirada/config.json` and `~/.config/mirada/guion.md` files fully backward-compatible on upgrade.
-- Implement **one milestone per session** (`I18N-01`, then `HARDEN-01` through `HARDEN-04`), stopping at each milestone boundary after full verification.
+- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.6`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Mirada must run, lint, and pass tests without optional extras installed.
+- **Optional Speech stack (Round 2 `SPEECH-01`, user-approved 2026-12-01):** `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]` (Apache-2.0, prebuilt `manylinux2014_x86_64` wheels for Python 3.10–3.15, zero transitive Python deps outside `sherpa-onnx-core`). Imported lazily/optionally (`SPEECH_OK = False` fallback); language models are downloaded on demand to `$XDG_DATA_HOME/mirada/models/` (never bundled inside the Python package or git repo).
+- Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, `i18n.py`, `aligner.py`, `speech_models.py`, and `speech.py`.
+- Keep existing `~/.config/mirada/config.json` and `~/.config/mirada/guion.md` files fully backward-compatible on upgrade (`voice_mode` defaults to `"volume"` and `speech_lang` defaults to `"auto"`).
+- Implement **one milestone per session**, stopping at each milestone boundary after full verification.
 
 ---
 
@@ -192,3 +196,89 @@
 - [x] Replace the per-pixel bottom fade loop in `Prompter.paintEvent()` (`src/mirada/prompter.py`) with a single `QLinearGradient` clipped to the rounded background `QPainterPath`, verified by corner-alpha smoke test (`tests/test_gui_smoke.py::test_prompter_fade_clipped_to_rounded_corners`).
 - [x] Review module-level legacy constants (`HELP`, `SAMPLE`, `REMOTE_PAGE`) and `SettingsDialog` live calibration language consistency: removed the 3 unused aliases (`app.py`, `config.py`, `remote.py`) and documented `SettingsDialog._lang` as intentionally fixed until accepted (`settings.py`).
 - [x] Prepare release parity for `v0.5.0`: synchronized `src/mirada/__init__.py:__version__`, `CHANGELOG.md`, and `data/io.github.jleiva831.mirada.metainfo.xml` `<release>` entry, and verified `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` (`58/58`), `uv build` (`mirada-0.5.0` sdist + wheel), `desktop-file-validate`, and `appstreamcli validate --no-net` (`shellcheck` not installed locally; packaging scripts untouched).
+
+---
+
+## Round 2 — Offline Word-Tracking Teleprompter (`SPEECH-01`)
+
+| Priority | ID | Work Package | Effort | Status | Branch |
+| :---: | :---: | :--- | :---: | :---: | :--- |
+| **1** | **SPEECH-01** | **Offline Streaming Word-Tracking & Script Alignment (`sherpa-onnx`)** | L | `PLANNED` | `feat/SPEECH-01-word-tracking` |
+
+### Intent, Goals & Non-Goals
+- **Why:** Volume-only voice tracking (`VoiceMeter`) advances the teleprompter on any loud sound — keyboard typing, coughs, animal noises (e.g. roosters), or off-script chatter — and forces a rigid `px/s` scroll speed.
+- **Goals:**
+  1. Advance the teleprompter **only when spoken words match upcoming words in the script**, tracking the speaker's actual position smoothly at their natural pace.
+  2. Run **100% locally and offline** on CPU via optional `sherpa-onnx` streaming Zipformer models for English (`en`) and Spanish (`es`), never sending audio over the network.
+  3. Keep the existing volume mode (`"volume"`) and fixed-speed scrolling completely intact as defaults and automatic fallbacks when `sherpa-onnx` or a language model is absent.
+  4. Provide clean in-app model management in `SettingsDialog` (download with live progress & cancel, SHA-256 verification, delete) and live settings reconfiguration while the prompter is open.
+- **Non-Goals / Anti-Goals:**
+  - No cloud speech APIs or network calls during prompter playback.
+  - No bundling 50–120 MB ONNX models inside git, wheels, `.deb`, or `AppImage` (packaging script changes for bundling `sherpa-onnx` are deferred to a separate follow-up).
+  - No blocking calls or ONNX inference inside PortAudio's `_cb()` thread.
+  - No jumping far ahead on a single stray/short word or jittering backward on minor repetitions.
+
+### Specification Details
+
+1. **Configuration (`src/mirada/config.py`)**
+   - Add to `DEFAULTS`:
+     - `"voice_mode": "volume"` — validated against `VOICE_MODES = ("volume", "words")`.
+     - `"speech_lang": "auto"` — validated against `SPEECH_LANGS = ("auto", "en", "es")`.
+   - Invalid types or unknown values fall back to `DEFAULTS` in `sanitize()`, preserving full backward compatibility with `v0.5.0` `config.json`.
+
+2. **Script Tokenization & Sliding-Window Alignment (`src/mirada/aligner.py`, Qt-free)**
+   - `normalize_word(word: str) -> str`: Unicode NFKD diacritic stripping (`áéíóúñü` → `aeiounu`), lowercase, strip apostrophes (`I'm` → `im`), strip surrounding non-alphanumeric punctuation, return `""` if empty.
+   - `tokenize_script(text: str) -> list[ScriptWord]`: iterates `enumerate(text.splitlines())`, strips each line (`s = line.strip()`) to match `Prompter.build_doc()` block indices (`block_index`) and `block.text()` character spans (`char_start`, `char_end`). Skips empty lines and `#` heading lines. Splits tokens on whitespace and hyphen/dash separators (`-`, `–`, `—`) so hyphenated words align with multi-word ASR output.
+   - `word_similarity(a: str, b: str) -> float`: `1.0` on exact match; `0.0` if either empty or if `min(len(a), len(b)) <= 3` and `a != b`; otherwise `1.0 - levenshtein(a, b) / max(len(a), len(b))`.
+   - `ScriptAligner(words: list[ScriptWord], lookahead: int = 20)`:
+     - Tracks monotonic `cursor: int` (starts at `-1`, meaning before word `0`).
+     - `feed_partial(text: str) -> int | None`: normalizes incoming cumulative utterance text, inspects only words beyond already-consumed utterance prefix, and advances `cursor` only when confidence rules pass:
+       - **Near match (`cursor + 1 .. cursor + 3`):** accepts either a single strong word match (`len(script_word) >= 4` and `similarity >= 0.75`) OR a 2-word ordered match (`similarity >= 0.75` for each, with exact match for `<= 3`-char words) within a 2-word span. (Prevents single short noise hallucinations like `"a"`, `"oh"`, `"the"` from advancing.)
+       - **Skip-ahead match (`cursor + 4 .. cursor + lookahead`):** requires at least **2 ordered matching words** from the recent utterance tail (span `<= 3` words in the script, ending at target `idx`), with at least one word of length `>= 4` (or 3 consecutive short words). Bridges dropped/skipped words and numerals without false jumps.
+       - Never moves `cursor` backward during speech.
+     - `commit_endpoint(text: str) -> int | None`: runs a final `feed_partial(text)` and resets utterance-local tracking while retaining `cursor`.
+     - `seek(word_index: int) -> None`: clamps to `[-1, len(words) - 1]`, updates `cursor`, and clears utterance-local tracking.
+     - `word_index_for_block(block_index: int) -> int`: returns the `cursor` value right before the first spoken word at or after `block_index` (`first_idx - 1`, or `-1` if at start).
+
+3. **Model Catalog & Secure Downloader (`src/mirada/speech_models.py`, Qt-free)**
+   - Storage root: `models_dir() -> Path` = `Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "mirada" / "models"`.
+   - `MODELS: dict[str, ModelSpec]` (verified `k2-fsa/sherpa-onnx` `asr-models` release archives):
+     - `"en"`: `sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06` (`55 MB`, `model_type="zipformer2"`, `encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt`, SHA-256 `c8676e5ff9ac2a85296e53ee0fd4d5fb1db6770e7a7647166eeafe349ade6834`).
+     - `"es"`: `sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06` (`119 MB`, `model_type="zipformer2"`, `encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt`, SHA-256 `31b2230a95d23290b308b393da930015a4b2105cb3abb9367aed35f7fcf29cf1`).
+   - `resolve_speech_lang(speech_lang: str, ui_lang: str) -> str`: `"en"` if resolved language is `"en"`, else `"es"`.
+   - `is_model_installed(lang: str) -> bool`, `delete_model(lang: str) -> None`.
+   - `safe_extract_tar(archive: Path, dest: Path) -> None`: Python 3.10+ safe tar.bz2 extraction allowing only regular files and directories whose resolved paths stay strictly inside `dest.resolve()`.
+   - `download_model(lang: str, on_progress=None, cancel=None) -> Path`: HTTPS-only streaming download to `.tar.bz2.tmp`, live progress callback `(downloaded_bytes, total_bytes)`, cooperative `threading.Event` cancellation (`DownloadCancelled`), strict SHA-256 verification, `safe_extract_tar` to temp directory, atomic move into `model_path(lang)`, and guaranteed temp cleanup in `finally`.
+
+4. **Streaming Audio Pipeline & `WordTracker` (`src/mirada/audio.py`, `src/mirada/speech.py`, Qt-free)**
+   - `VoiceMeter` (`audio.py`): records `self.samplerate` (from `stream.samplerate`, default `16000`) and adds `set_audio_sink(sink)` with lock-free snapshot in `_cb()`, copying mono `float32` frame `indata[:, 0].copy()` to `sink(frame, self.samplerate)`. Zero change to existing RMS/calibration behavior.
+   - `WordTracker` (`speech.py`):
+     - Optional `import sherpa_onnx` setting `SPEECH_OK` / `SPEECH_ERR`.
+     - Bounded `queue.Queue(maxsize=64)`; `push_audio(samples, samplerate)` uses `put_nowait()` and drops on `queue.Full`.
+     - Caches loaded `OnlineRecognizer` keyed by `(lang, model_dir)` across prompter open/close cycles; releases on language switch or `shutdown()`.
+     - Daemon worker thread consumes audio frames: when paused, drains frames without decoding and resets stream on resume; when active, calls `stream.accept_waveform(samplerate, samples)` (leveraging `sherpa-onnx`'s built-in linear resampler for 44.1/48 kHz mics), runs `while recognizer.is_ready(stream): recognizer.decode_stream(stream)`, feeds `recognizer.get_result(stream)` to `ScriptAligner`, and resets stream on `recognizer.is_endpoint(stream)`.
+     - Thread-safe `seek(word_index)` sets a pending stream-reset flag processed exclusively by the worker thread (never racing on the C++ `OnlineStream`).
+
+5. **Prompter Smooth Word-Following (`src/mirada/prompter.py`)**
+   - `Prompter(conf, text, voice, tracker=None)`: backward-compatible optional `tracker` argument.
+   - `build_doc()` builds `self.words = tokenize_script(self.text)`; `relayout()` computes `self.word_y: list[float]` via `QTextBlock.layout().lineForTextPosition(word.char_start)` + `blockBoundingRect(block).top()`.
+   - `using_word_tracking() -> bool`: True when `conf["voice"]`, `conf["voice_mode"] == "words"`, `voice.stream is not None`, and `tracker is not None and tracker.active`.
+   - `target_offset_for_word(idx: int) -> float`: clamps `word_y[idx] - text_rect().height() * 0.22` to `[0.0, max_offset()]`.
+   - `tick()`: syncs pause/countdown/hover state to `tracker.set_paused(...)`; when `using_word_tracking()`, polls `tracker.word_index`, updates `self._target_offset`, and eases `self.offset` smoothly (`1 - exp(-8 * dt)`, snapping within `0.5 px`), dropping timer to `FPS_VOICE` when settled and running at `FPS_MOVING` while easing.
+   - Manual overrides (`restart()`, `jump_section()`, `wheelEvent()`, `handle_remote("fwd"|"back")`) update `self._target_offset = self.offset` and call `tracker.seek(...)` to the word corresponding to the new viewport position.
+   - `paintEvent()` renders localized `prompter.status_words` cleanly when word-tracking is active.
+
+6. **Settings UI, MainWindow & Bilingual i18n (`src/mirada/settings.py`, `src/mirada/app.py`, `src/mirada/i18n.py`)**
+   - `SettingsDialog`: adds `voice_mode` selector (`volume` / `words`), `speech_lang` selector (`auto` / `es` / `en`), and model management row (status label + Download / Cancel / Delete button backed by a background thread and Qt signals; cancels cleanly on dialog close). Disables volume sensitivity/calibration controls when `voice_mode == "words"` (keeping values preserved).
+   - `MainWindow`: owns `self.word_tracker = WordTracker()`; configures mic + `WordTracker` + audio sink in `_configure_audio_tracking()` for both `start_prompter()` and live `open_settings()`, falling back cleanly to volume mode with localized `status.words_fallback` when `sherpa-onnx` or the model is missing; stops on `on_prompter_closed()` and shuts down on `closeEvent()`.
+   - `i18n.py`: full Spanish & English translations with placeholder parity.
+   - `pyproject.toml` & `install.sh` & docs: add `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]`, optional `--speech` flag in `install.sh`, and update `README.md`, `README.en.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
+
+### SPEECH-01 Checklist
+- [ ] Add `voice_mode` and `speech_lang` to `src/mirada/config.py` + `speech` optional extra to `pyproject.toml`, with unit tests.
+- [ ] Implement Qt-free `src/mirada/aligner.py` (`ScriptWord`, `normalize_word`, `tokenize_script`, `word_similarity`, `ScriptAligner`) with comprehensive unit tests (including noise/chicken/keyboard rejection, Spanish accents, skips, partials, endpoints, and seeks).
+- [ ] Implement Qt-free `src/mirada/speech_models.py` (catalog, XDG storage, HTTPS/SHA-256 download, TarSlip-safe extraction, cancel/delete) with unit tests.
+- [ ] Add lock-free audio sink to `VoiceMeter` (`src/mirada/audio.py`) and implement Qt-free `src/mirada/speech.py` (`WordTracker` with bounded queue, cached recognizer, pause/seek thread safety) with unit tests.
+- [ ] Wire word-to-Y mapping, smooth easing, manual seek sync, and status rendering into `src/mirada/prompter.py` with offscreen GUI smoke tests.
+- [ ] Wire `SettingsDialog` (mode/language pickers + async model download/cancel/delete), `MainWindow` live tracking/fallback lifecycle, and bilingual `i18n.py` strings with GUI smoke tests.
+- [ ] Update `install.sh` (`--speech` option), `README.md`, `README.en.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SPEC.md`, and `PROGRESS.md`; run full verification (`ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v`, `desktop-file-validate`, `appstreamcli validate --no-net`, Qt-free import check).
