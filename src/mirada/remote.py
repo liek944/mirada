@@ -34,11 +34,11 @@ button.main{background:#ff7a59;color:#111;font-weight:700}
 <div id="st"></div><div id="secs"></div>
 <script>
 const T=encodeURIComponent(new URLSearchParams(location.search).get('t')||'');
-async function c(cmd,i){await fetch('/api/cmd?t='+T+'&c='+cmd+(i!=null?'&i='+i:''),{method:'POST'});load()}
-async function load(){try{const r=await fetch('/api/state?t='+T);const s=await r.json();
+async function c(cmd,i){try{await fetch('/api/cmd?t='+T+'&c='+cmd+(i!=null?'&i='+i:''),{method:'POST'})}catch(e){}load()}
+async function load(){try{const r=await fetch('/api/state?t='+T);if(!r.ok)throw 0;const s=await r.json();
 document.getElementById('st').textContent=(s.open?(s.paused?$st_paused:$st_running):$st_closed)+$st_speed+s.speed;
 const d=document.getElementById('secs');d.innerHTML='';
-s.sections.forEach((n,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+n;b.onclick=()=>c('section',i);d.appendChild(b)})}catch(e){}}
+s.sections.forEach((n,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+n;b.onclick=()=>c('section',i);d.appendChild(b)})}catch(e){document.getElementById('st').textContent=$st_disconnected}}
 load();setInterval(load,2000);
 </script></body></html>""")
 
@@ -60,6 +60,7 @@ def remote_page(lang: str = "es") -> str:
         st_running=json.dumps(tr(lang, "remote.st_running")),
         st_closed=json.dumps(tr(lang, "remote.st_closed")),
         st_speed=json.dumps(tr(lang, "remote.st_speed")),
+        st_disconnected=json.dumps(tr(lang, "remote.st_disconnected")),
     )
 
 
@@ -91,9 +92,10 @@ class RemoteBridge(QObject):
         self.lang = "es"
         self.server: ThreadingHTTPServer | None = None
         self.port = 0
+        self.error = ""
 
     def start(self, port: int, token: str, host: str = "0.0.0.0", lang: str | None = None) -> str:
-        """Inicia el servidor. Devuelve la URL para el teléfono, o un mensaje de error."""
+        """Inicia el servidor. Devuelve la URL para el teléfono, o "" si falla (ver self.error)."""
         self.stop()
         self.token = token
         if lang is not None:
@@ -156,7 +158,8 @@ class RemoteBridge(QObject):
             self.server = ThreadingHTTPServer((host, port), Handler)
         except OSError as e:
             self.server = None
-            return tr(self.lang, "remote.port_error", port=port, err=e)
+            self.error = tr(self.lang, "remote.port_error", port=port, err=e)
+            return ""
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -167,3 +170,5 @@ class RemoteBridge(QObject):
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+        self.port = 0
+        self.error = ""

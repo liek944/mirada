@@ -3,9 +3,10 @@ import urllib.error
 import urllib.request
 
 import pytest
-from PySide6.QtCore import QCoreApplication
 
-from mirada.remote import RemoteBridge
+QtCore = pytest.importorskip("PySide6.QtCore")
+
+from mirada.remote import RemoteBridge  # noqa: E402
 
 TOKEN = "t" * 22
 
@@ -48,7 +49,7 @@ def test_page_english(bridge):
 def test_command_emits_signal(bridge):
     got = []
     bridge.command.connect(lambda c, i: got.append((c, i)))
-    app = QCoreApplication.instance() or QCoreApplication([])
+    app = QtCore.QCoreApplication.instance() or QtCore.QCoreApplication([])
     _req(f"{bridge.base}/api/cmd?t={TOKEN}&c=section&i=2", "POST")
     # La señal viene del hilo del servidor: llega al procesar eventos de Qt.
     app.processEvents()
@@ -59,3 +60,33 @@ def test_unknown_command_rejected(bridge):
     with pytest.raises(urllib.error.HTTPError) as e:
         _req(f"{bridge.base}/api/cmd?t={TOKEN}&c=rm", "POST")
     assert e.value.code == 400
+
+
+def test_port_conflict_sets_error_not_url(bridge):
+    assert bridge.error == ""
+    conflict = RemoteBridge()
+    try:
+        url_es = conflict.start(bridge.port, TOKEN, host="127.0.0.1", lang="es")
+        assert url_es == ""
+        assert conflict.server is None
+        assert f"No se pudo abrir el puerto {bridge.port}:" in conflict.error
+
+        url_en = conflict.start(bridge.port, TOKEN, host="127.0.0.1", lang="en")
+        assert url_en == ""
+        assert conflict.server is None
+        assert f"Could not open port {bridge.port}:" in conflict.error
+
+        conflict.stop()
+        assert conflict.error == ""
+    finally:
+        conflict.stop()
+
+
+def test_page_disconnect_notice_localized(bridge):
+    page_es = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert "if(!r.ok)throw 0;" in page_es
+    assert json.dumps("Sin conexión con Mirada") in page_es
+
+    bridge.lang = "en"
+    page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert json.dumps("Disconnected from Mirada") in page_en

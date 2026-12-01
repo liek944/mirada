@@ -199,6 +199,7 @@ class MainWindow(QMainWindow):
                 self.push_state()
                 self.state_timer.start(500)
             else:
+                self.remote_url = ""
                 self.state_timer.stop()
         else:
             self.state_timer.stop()
@@ -249,6 +250,8 @@ class MainWindow(QMainWindow):
         txt = f"{APP} {__version__}\n\n{self._t('help.body')}"
         if self.remote_url:
             txt += self._t("help.remote", url=self.remote_url)
+        elif self.remote.error:
+            txt += self._t("help.remote_error", err=self.remote.error)
         QMessageBox.information(self, self._t("help.title"), txt)
 
     def update_status(self):
@@ -258,6 +261,8 @@ class MainWindow(QMainWindow):
         msg = self._t("status.summary", words=words, mins=mins, n=n)
         if self.remote_url:
             msg += self._t("status.remote", url=self.remote_url)
+        elif self.remote.error:
+            msg += self._t("status.remote_error", err=self.remote.error)
         if not AUDIO_OK:
             msg += self._t("status.no_audio")
         self.status.showMessage(msg)

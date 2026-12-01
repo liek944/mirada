@@ -1,4 +1,5 @@
 import json
+import stat
 
 from mirada import config
 from mirada.config import DEFAULTS, parse_sections, reading_minutes, sanitize
@@ -110,3 +111,22 @@ def test_sanitize_validates_hex_colors():
         conf = sanitize({"text_color": bad, "accent_color": bad})
         assert conf["text_color"] == DEFAULTS["text_color"]
         assert conf["accent_color"] == DEFAULTS["accent_color"]
+
+
+def test_save_conf_sets_0600_permissions(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = config.load_conf()
+    config.save_conf(conf)
+
+    cfg = tmp_path / "mirada" / "config.json"
+    assert stat.S_IMODE(cfg.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+
+    # Incluso si existían permisos laxos en config.json o .tmp, save_conf los restringe a 0600.
+    cfg.chmod(0o644)
+    tmp = cfg.with_suffix(".json.tmp")
+    tmp.write_text("{}", encoding="utf-8")
+    tmp.chmod(0o644)
+    config.save_conf(conf)
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+    assert not tmp.exists()

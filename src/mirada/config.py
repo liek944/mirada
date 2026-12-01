@@ -128,9 +128,17 @@ def load_conf() -> dict:
 
 def save_conf(conf: dict) -> None:
     path = config_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(conf, indent=2, ensure_ascii=False), encoding="utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        f = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
+        f.write(json.dumps(conf, indent=2, ensure_ascii=False))
     tmp.replace(path)
 
 

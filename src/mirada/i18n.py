@@ -75,6 +75,10 @@ TEXTS: dict[str, tuple[str, str]] = {
         "\n\nControl remoto: abre en tu teléfono\n{url}",
         "\n\nRemote control: open on your phone\n{url}",
     ),
+    "help.remote_error": (
+        "\n\nControl remoto no disponible:\n{err}",
+        "\n\nRemote control unavailable:\n{err}",
+    ),
     "editor.placeholder": (
         "Escribe o pega tu guion aquí. Usa # Título para crear secciones.",
         "Write or paste your script here. Use # Title to create sections.",
@@ -110,6 +114,7 @@ TEXTS: dict[str, tuple[str, str]] = {
         "{words} words · ~{mins:.1f} min at 140 wpm · {n} sections",
     ),
     "status.remote": (" · Remoto: {url}", " · Remote: {url}"),
+    "status.remote_error": (" · Error remoto: {err}", " · Remote error: {err}"),
     "status.no_audio": (" · Sin audio (instala PortAudio)", " · No audio (install PortAudio)"),
     "settings.title": ("Ajustes de Mirada", "Mirada Settings"),
     "settings.language": ("Idioma", "Language"),
@@ -221,6 +226,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "remote.st_running": ("Corriendo", "Running"),
     "remote.st_closed": ("Prompter cerrado", "Prompter closed"),
     "remote.st_speed": (" · velocidad ", " · speed "),
+    "remote.st_disconnected": ("Sin conexión con Mirada", "Disconnected from Mirada"),
     "remote.port_error": (
         "No se pudo abrir el puerto {port}: {err}",
         "Could not open port {port}: {err}",

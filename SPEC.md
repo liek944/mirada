@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01`, `HARDEN-02` Completed; `HARDEN-03`–`HARDEN-04` Planned)  
-**Baseline Verified:** 53/53 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
+**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01`, `HARDEN-02`, `HARDEN-03` Completed; `HARDEN-04` Planned)  
+**Baseline Verified:** 57/57 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `37 passed, 2 skipped` without PySide6), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
 **Prior Releases:** `v0.1.0` through `v0.4.1` (`de102aa` on `main`, plus AppImage `.zsync` update info and AppStream metadata)  
-**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `3/5 COMPLETED`, `HARDEN-03` Next)
+**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `4/5 COMPLETED`, `HARDEN-04` Next)
 
 ---
 
@@ -11,7 +11,7 @@
 **What this repo does:** Mirada is a Linux desktop teleprompter (Python 3.10+ / PySide6 / NumPy / sounddevice) that displays a script in an always-on-top notch strip directly under the webcam or in a resizable floating window, advances text automatically while the user speaks using local volume tracking with 3-second noise calibration, jumps between `#` sections, and offers an optional local-Wi-Fi HTTP remote control. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
 **Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** All 6 Must-Fix audit items (#1–#6), bilingual UI (`I18N-01`), prompter lifecycle/color/audio-race fixes (`HARDEN-01`), and atomic/dirty script autosave, `OSError`-safe file dialogs, live voice settings, scroll clamping, and idle remote timer gating (`HARDEN-02`) are complete and verified (`53/53` green, `ruff check .` 0 errors). Remaining before tagging `v0.5.0`: remote UX/security (`HARDEN-03`: error honesty, `0600` config permissions, disconnect notice) and prompter render polish/release parity (`HARDEN-04`).  
+**Verdict:** All 6 Must-Fix audit items (#1–#6), bilingual UI (`I18N-01`), prompter lifecycle/color/audio-race fixes (`HARDEN-01`), atomic/dirty script autosave, `OSError`-safe file dialogs, live voice settings, scroll clamping, and idle remote timer gating (`HARDEN-02`), and remote UX/security (`HARDEN-03`: error honesty, `0600` config permissions, localized disconnect notice, `pytest.importorskip` in `test_remote.py`) are complete and verified (`57/57` green, `ruff check .` 0 errors). Remaining before tagging `v0.5.0`: prompter render polish and release parity (`HARDEN-04`).  
 **Lean Opportunity:** Replace the 30-iteration per-frame fade loop in `Prompter.paintEvent()` with a single `QLinearGradient` clipped to the rounded window path, and confirm whether unused module-level aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`) are needed for compatibility (`HARDEN-04`).
 
 ---
@@ -76,7 +76,7 @@
 
 ### Should Fix
 
-7. **Remote port-bind errors are stored and rendered as a clickable `remote_url`** (`src/mirada/remote.py:L155-L163`, `src/mirada/app.py:L161-L169`, `L204-L206`, `L213-L214`)
+7. **[Resolved in `HARDEN-03`] Remote port-bind errors are stored and rendered as a clickable `remote_url`** (`src/mirada/remote.py:L155-L163`, `src/mirada/app.py:L161-L169`, `L204-L206`, `L213-L214`)
    - **What this is:** Return value of `RemoteBridge.start()` used by `MainWindow.apply_remote()`, `show_help()`, and `update_status()`.
    - **Problem:** When binding `ThreadingHTTPServer` raises `OSError` (e.g., port 8765 already in use), `start()` returns the localized error text, which `app.py` stores in `self.remote_url`. `show_help()` then displays `"Remote control: open on your phone\nCould not open port 8765: ..."`.
    - **Fix:** Track `self.remote.error` separately (or return `""` on failure while setting `self.remote.error`), and display error text cleanly in status/help without pretending it is a URL.
@@ -94,7 +94,7 @@
    - **Fix:** Extract a `max_offset()` helper and clamp `self.offset` to `[0.0, self.max_offset()]` across `tick()`, `handle_remote()`, and `wheelEvent()`.
    - **If we skip it:** Scrolling too far down with the mouse wheel or phone remote leaves a blank prompter until the user scrolls back up repeatedly.
 
-10. **`config.json` writes `remote_token` with default umask instead of `0600`** (`src/mirada/config.py:L120-L125`)
+10. **[Resolved in `HARDEN-03`] `config.json` writes `remote_token` with default umask instead of `0600`** (`src/mirada/config.py:L120-L125`)
     - **What this is:** Atomic config save writing `~/.config/mirada/config.json`, which persists the bearer `remote_token`.
     - **Problem:** `tmp.write_text(...)` creates the file with the process's default umask (typically `0644`), making `remote_token` readable by other local users on shared Linux machines.
     - **Fix:** Set `0o600` permissions on the temp file before `tmp.replace(path)` (and `0o700` on `config_dir()` if created).
@@ -122,7 +122,7 @@
     - **Fix:** Clip to `path` and draw a single `QLinearGradient` rectangle.
     - **If we skip it:** Minor visual bleed on rounded corners and avoidable per-frame paint overhead.
 
-14. **Remote web UI silently hides disconnects, and `test_remote.py` hard-imports `PySide6`** (`src/mirada/remote.py:L38-L42`, `tests/test_remote.py:L6`)
+14. **[Resolved in `HARDEN-03`] Remote web UI silently hides disconnects, and `test_remote.py` hard-imports `PySide6`** (`src/mirada/remote.py:L38-L42`, `tests/test_remote.py:L6`)
     - **What this is:** Embedded phone remote polling loop (`load()`) and remote unit test collection.
     - **Problem:** `load()` uses `catch(e){}` so when Mirada closes or Wi-Fi drops, the phone UI shows stale `"Running"` state indefinitely. In tests, `tests/test_remote.py:L6` directly imports `PySide6.QtCore` instead of `pytest.importorskip("PySide6.QtCore")` like `test_gui_smoke.py:L8`.
     - **Fix:** Display a localized disconnected status message in `catch(e)` on the remote page, and use `pytest.importorskip("PySide6.QtCore")` in `tests/test_remote.py`.
@@ -156,7 +156,7 @@
 | **1** | **I18N-01** | **Bilingual UI (`es`/`en`) Finalization, Lint Fix & Docs Sync** | #1, #6 | S | `COMPLETED` | `feat/I18N-01-bilingual-es-en-polish` |
 | **2** | **HARDEN-01** | **Prompter Lifecycle, Color Sanitization & Audio Thread Safety** | #2, #3, #4, #11 | M | `COMPLETED` | `fix/HARDEN-01-lifecycle-colors-audio-race` |
 | **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency** | #5, #8, #9, #12 | M | `COMPLETED` | `fix/HARDEN-02-atomic-io-voice-idle` |
-| **4** | **HARDEN-03** | **Remote Control Error Honesty, Token Permissions & Disconnect UX** | #7, #10, #14 | S | `PLANNED` | `fix/HARDEN-03-remote-ux-and-security` |
+| **4** | **HARDEN-03** | **Remote Control Error Honesty, Token Permissions & Disconnect UX** | #7, #10, #14 | S | `COMPLETED` | `fix/HARDEN-03-remote-ux-and-security` |
 | **5** | **HARDEN-04** | **Prompter Rendering Polish & Release Readiness (`v0.5.0`)** | #13, release parity | S | `PLANNED` | `chore/HARDEN-04-render-polish-release` |
 
 ### I18N-01: Bilingual UI (`es`/`en`) Finalization, Lint Fix & Docs Sync
@@ -183,10 +183,10 @@
 - [x] Add regression tests covering atomic/dirty autosave, file I/O error handling, live voice setting changes, scroll upper-bound clamping, and idle timer gating.
 
 ### HARDEN-03: Remote Control Error Honesty, Token Permissions & Disconnect UX
-- [ ] Separate `RemoteBridge.error` from the returned URL in `src/mirada/remote.py:start()` and update `MainWindow.apply_remote()`, `show_help()`, and `update_status()` (`src/mirada/app.py`) so port-bind errors are displayed honestly as errors rather than as phone URLs.
-- [ ] Restrict `config.json` file permissions to `0o600` during atomic `save_conf()` (`src/mirada/config.py`) so `remote_token` is not world-readable.
-- [ ] Show a localized disconnected indicator in the remote control web UI (`src/mirada/remote.py`, `src/mirada/i18n.py`) when `/api/state` polling fails.
-- [ ] Switch `tests/test_remote.py` to `pytest.importorskip("PySide6.QtCore")` and add regression tests for port-conflict error separation, `0600` config permissions, and localized disconnect text.
+- [x] Separate `RemoteBridge.error` from the returned URL in `src/mirada/remote.py:start()` and update `MainWindow.apply_remote()`, `show_help()`, and `update_status()` (`src/mirada/app.py`) so port-bind errors are displayed honestly as errors rather than as phone URLs.
+- [x] Restrict `config.json` file permissions to `0o600` during atomic `save_conf()` (`src/mirada/config.py`) so `remote_token` is not world-readable.
+- [x] Show a localized disconnected indicator in the remote control web UI (`src/mirada/remote.py`, `src/mirada/i18n.py`) when `/api/state` polling fails.
+- [x] Switch `tests/test_remote.py` to `pytest.importorskip("PySide6.QtCore")` and add regression tests for port-conflict error separation, `0600` config permissions, and localized disconnect text.
 
 ### HARDEN-04: Prompter Rendering Polish & Release Readiness (`v0.5.0`)
 - [ ] Replace the per-pixel bottom fade loop in `Prompter.paintEvent()` (`src/mirada/prompter.py:L432-L437`) with a single `QLinearGradient` clipped to the rounded background `QPainterPath`.

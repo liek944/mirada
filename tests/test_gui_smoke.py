@@ -437,9 +437,60 @@ def test_state_timer_gated_by_remote(qapp, tmp_path, monkeypatch):
 
     # Si el servidor no pudo abrir el puerto, state_timer no se activa.
     w.conf["remote"] = True
-    monkeypatch.setattr(w.remote, "start", lambda *a, **kw: "port error")
+
+    def fail_start(*a, **kw):
+        w.remote.error = "port error"
+        return ""
+
+    monkeypatch.setattr(w.remote, "start", fail_start)
     w.apply_remote()
     assert w.remote.server is None
+    assert w.remote_url == ""
     assert not w.state_timer.isActive()
     w.conf["remote"] = False
     w.close()
+
+
+def test_remote_port_error_shown_as_error_not_url(qapp, tmp_path, monkeypatch):
+    import socket
+
+    from mirada import app as app_mod
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    infos: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_mod.QMessageBox, "information",
+                        staticmethod(lambda _p, title, txt: infos.append((title, txt))))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("0.0.0.0", 0))
+        busy.listen(1)
+        busy_port = busy.getsockname()[1]
+
+        w = app_mod.MainWindow()
+        w.conf["remote"] = True
+        w.conf["remote_port"] = busy_port
+        w.apply_remote()
+
+        assert w.remote.server is None
+        assert w.remote_url == ""
+        assert str(busy_port) in w.remote.error
+        assert f"Error remoto: {w.remote.error}" in w.status.currentMessage()
+        assert "Remoto: " not in w.status.currentMessage()
+
+        w.show_help()
+        assert "Control remoto no disponible:" in infos[-1][1]
+        assert str(busy_port) in infos[-1][1]
+        assert "abre en tu teléfono" not in infos[-1][1]
+
+        w.conf["language"] = "en"
+        w.apply_remote()
+        assert f"Remote error: {w.remote.error}" in w.status.currentMessage()
+        w.show_help()
+        assert "Remote control unavailable:" in infos[-1][1]
+        assert "open on your phone" not in infos[-1][1]
+
+        w.conf["remote"] = False
+        w.apply_remote()
+        assert w.remote.error == ""
+        assert "Remote error:" not in w.status.currentMessage()
+        w.close()
