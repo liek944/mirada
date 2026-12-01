@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
+speech = ["sherpa-onnx>=1.12"]
 
 [project.gui-scripts]
 mirada = "mirada.app:main"

@@ -40,6 +40,8 @@ DEFAULTS: dict = {
     "bg_opacity": 235,
     "speed": 45,                # píxeles por segundo
     "voice": True,
+    "voice_mode": "volume",     # volume | words
+    "speech_lang": "auto",      # auto | en | es
     "sensitivity": 55,          # 0-100
     "input_device": "",         # vacío = por defecto
     "mirror": False,
@@ -65,6 +67,8 @@ RANGES: dict[str, tuple[int, int]] = {
 
 MODES = ("notch", "floating")
 PANEL_MODES = ("below", "over")
+VOICE_MODES = ("volume", "words")
+SPEECH_LANGS = ("auto", "en", "es")
 LANGUAGES = LANG_CODES
 _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
@@ -107,6 +111,10 @@ def sanitize(raw: object) -> dict:
         conf["mode"] = DEFAULTS["mode"]
     if conf["panel_mode"] not in PANEL_MODES:
         conf["panel_mode"] = DEFAULTS["panel_mode"]
+    if conf["voice_mode"] not in VOICE_MODES:
+        conf["voice_mode"] = DEFAULTS["voice_mode"]
+    if conf["speech_lang"] not in SPEECH_LANGS:
+        conf["speech_lang"] = DEFAULTS["speech_lang"]
     for key in ("text_color", "accent_color"):
         if not is_hex_color(conf[key]):
             conf[key] = DEFAULTS[key]

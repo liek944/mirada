@@ -130,3 +130,18 @@ def test_save_conf_sets_0600_permissions(tmp_path, monkeypatch):
     config.save_conf(conf)
     assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
     assert not tmp.exists()
+
+
+def test_voice_mode_and_speech_lang_validated():
+    from mirada.config import SPEECH_LANGS, VOICE_MODES
+
+    assert VOICE_MODES == ("volume", "words")
+    assert SPEECH_LANGS == ("auto", "en", "es")
+    assert sanitize({})["voice_mode"] == "volume"
+    assert sanitize({})["speech_lang"] == "auto"
+    assert sanitize({"voice_mode": "words", "speech_lang": "en"})["voice_mode"] == "words"
+    assert sanitize({"voice_mode": "words", "speech_lang": "es"})["speech_lang"] == "es"
+    for bad in ("magic", 123, None, True):
+        c = sanitize({"voice_mode": bad, "speech_lang": bad})
+        assert c["voice_mode"] == "volume"
+        assert c["speech_lang"] == "auto"
