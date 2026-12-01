@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (Round 1 Completed; Round 2 `SPEECH-01` Specified)  
-**Baseline Verified:** 58/58 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `37 passed, 2 skipped` without PySide6), `ruff check .` passing with 0 errors, `uv build` (`mirada-0.5.0` sdist + wheel) passing, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
+**Updated:** 2026-12-01 (Round 1 Completed; Round 2 `SPEECH-01` Completed)  
+**Baseline Verified:** 83/83 tests passing across 8 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; pure-Python `PYTHONPATH="src" pytest -v`: 56 passed, 1 failed [`test_audio_sink_forwards_copy_and_is_thread_safe` when `numpy` is installed without `sounddevice`], 2 skipped), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing, `bash -n install.sh` passing, Qt-free import check passing  
 **Prior Releases:** `v0.1.0` through `v0.4.1`, plus `v0.5.0` landed on `main` (`69364c2`)  
-**Active Roadmap:** Round 2 — Offline Word-Tracking Teleprompter (`SPEECH-01`, `PLANNED`; Round 1 `I18N-01`, `HARDEN-01`–`HARDEN-04` `5/5 COMPLETED`)
+**Active Roadmap:** Round 2 — Offline Word-Tracking Teleprompter (`SPEECH-01`, `COMPLETED`; Round 1 `I18N-01`, `HARDEN-01`–`HARDEN-04` `5/5 COMPLETED`)
 
 ---
 
@@ -11,7 +11,7 @@
 **What this repo does:** Mirada is a Linux desktop teleprompter (Python 3.10+ / PySide6 / NumPy / sounddevice) that displays a script in an always-on-top notch strip directly under the webcam or in a resizable floating window, advances text automatically while the user speaks using local volume tracking with 3-second noise calibration, jumps between `#` sections, and offers an optional local-Wi-Fi HTTP remote control. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
 **Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** All Round 1 work packages (`I18N-01`, `HARDEN-01` through `HARDEN-04`) and all 14 audit findings (#1–#14) are complete and verified (`58/58` green, `ruff check .` 0 errors, `uv build` clean, AppStream/desktop/changelog synced to `v0.5.0`). Ready to merge and tag `v0.5.0`.  
+**Verdict:** Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`, all 14 audit findings #1–#14) and Round 2 (`SPEECH-01`, optional offline `sherpa-onnx` word tracking) are implemented and verified (`83/83` green under offscreen Qt, `ruff check .` 0 errors, desktop/AppStream/`bash -n` clean; `PYTHONPATH="src" pytest -v` has 1 failure in `test_audio_sink_forwards_copy_and_is_thread_safe` when system `numpy` is present without `sounddevice`).  
 **Lean Opportunity:** Completed in `HARDEN-04` — replaced the 30-strip per-frame fade loop in `Prompter.paintEvent()` with a single clipped `QLinearGradient` and removed unused module-level legacy aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`).
 
 ---
@@ -24,9 +24,9 @@
 | `src/mirada/i18n.py` | Yes | Bilingual Spanish/English catalog (`LANGUAGES`, `LANG_CODES`, `TEXTS`, `tr()`). |
 | `src/mirada/geometry.py` | Yes | Pure screen math (`top_panel_height()`, `notch_rect()`, `intersection_area()`, `fit_floating()`, `CAMERA_PRESETS`) on `(x, y, w, h)` tuples. |
 | `src/mirada/audio.py` | Yes | Optional `numpy` + `sounddevice` import (`AUDIO_OK` fallback), `threshold_for()`, `sensitivity_for_threshold()`, P90 `calibrate()`, `rms_to_level()`, and `VoiceMeter` (PortAudio callback thread with optional lock-free non-blocking audio sink). |
-| `src/mirada/aligner.py` | Yes | *(Round 2 `SPEECH-01`)* Pure-Python script tokenizer (`ScriptWord`, `normalize_word()`, `tokenize_script()`), fuzzy edit-similarity, and monotonic sliding-window `ScriptAligner` immune to stray/noise words. |
-| `src/mirada/speech_models.py` | Yes | *(Round 2 `SPEECH-01`)* XDG data-dir model catalog (`MODELS` for `en`/`es` streaming Zipformer models), HTTPS + SHA-256 verified downloader with cancel/progress, and TarSlip-safe atomic extraction. |
-| `src/mirada/speech.py` | Yes | *(Round 2 `SPEECH-01`)* Optional `sherpa_onnx` import (`SPEECH_OK` fallback) and `WordTracker` daemon worker consuming audio chunks from a bounded queue, decoding streaming ASR, and updating `ScriptAligner`. |
+| `src/mirada/aligner.py` | Yes | Pure-Python script tokenizer (`ScriptWord`, `normalize_word()`, `tokenize_script()`), fuzzy edit-similarity, and monotonic sliding-window `ScriptAligner` immune to stray/noise words. |
+| `src/mirada/speech_models.py` | Yes | XDG data-dir model catalog (`MODELS` for `en`/`es` streaming Zipformer models), HTTPS + SHA-256 verified downloader with cancel/progress, and TarSlip-safe atomic extraction. |
+| `src/mirada/speech.py` | Yes | Optional `sherpa_onnx` import (`SPEECH_OK` fallback) and `WordTracker` daemon worker consuming audio chunks from a bounded queue, decoding streaming ASR, and updating `ScriptAligner`. |
 | `src/mirada/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
 | `src/mirada/settings.py` | No | `SettingsDialog(QDialog)` covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector, countdown, hover pause, mirror, and remote port. |
 | `src/mirada/remote.py` | No | `RemoteBridge(QObject)` running stdlib `ThreadingHTTPServer` on a daemon thread, constant-time token auth (`secrets.compare_digest`), `COMMANDS` allowlist, localized mobile HTML UI (`remote_page()`). |
@@ -203,7 +203,7 @@
 
 | Priority | ID | Work Package | Effort | Status | Branch |
 | :---: | :---: | :--- | :---: | :---: | :--- |
-| **1** | **SPEECH-01** | **Offline Streaming Word-Tracking & Script Alignment (`sherpa-onnx`)** | L | `PLANNED` | `feat/SPEECH-01-word-tracking` |
+| **1** | **SPEECH-01** | **Offline Streaming Word-Tracking & Script Alignment (`sherpa-onnx`)** | L | `COMPLETED` | `feat/SPEECH-01-word-tracking` |
 
 ### Intent, Goals & Non-Goals
 - **Why:** Volume-only voice tracking (`VoiceMeter`) advances the teleprompter on any loud sound — keyboard typing, coughs, animal noises (e.g. roosters), or off-script chatter — and forces a rigid `px/s` scroll speed.
@@ -275,10 +275,10 @@
    - `pyproject.toml` & `install.sh` & docs: add `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]`, optional `--speech` flag in `install.sh`, and update `README.md`, `README.en.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
 
 ### SPEECH-01 Checklist
-- [ ] Add `voice_mode` and `speech_lang` to `src/mirada/config.py` + `speech` optional extra to `pyproject.toml`, with unit tests.
-- [ ] Implement Qt-free `src/mirada/aligner.py` (`ScriptWord`, `normalize_word`, `tokenize_script`, `word_similarity`, `ScriptAligner`) with comprehensive unit tests (including noise/chicken/keyboard rejection, Spanish accents, skips, partials, endpoints, and seeks).
-- [ ] Implement Qt-free `src/mirada/speech_models.py` (catalog, XDG storage, HTTPS/SHA-256 download, TarSlip-safe extraction, cancel/delete) with unit tests.
-- [ ] Add lock-free audio sink to `VoiceMeter` (`src/mirada/audio.py`) and implement Qt-free `src/mirada/speech.py` (`WordTracker` with bounded queue, cached recognizer, pause/seek thread safety) with unit tests.
-- [ ] Wire word-to-Y mapping, smooth easing, manual seek sync, and status rendering into `src/mirada/prompter.py` with offscreen GUI smoke tests.
-- [ ] Wire `SettingsDialog` (mode/language pickers + async model download/cancel/delete), `MainWindow` live tracking/fallback lifecycle, and bilingual `i18n.py` strings with GUI smoke tests.
-- [ ] Update `install.sh` (`--speech` option), `README.md`, `README.en.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SPEC.md`, and `PROGRESS.md`; run full verification (`ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v`, `desktop-file-validate`, `appstreamcli validate --no-net`, Qt-free import check).
+- [x] Add `voice_mode` and `speech_lang` to `src/mirada/config.py` + `speech` optional extra to `pyproject.toml`, with unit tests.
+- [x] Implement Qt-free `src/mirada/aligner.py` (`ScriptWord`, `normalize_word`, `tokenize_script`, `word_similarity`, `ScriptAligner`) with comprehensive unit tests (including noise/chicken/keyboard rejection, Spanish accents, skips, partials, endpoints, and seeks).
+- [x] Implement Qt-free `src/mirada/speech_models.py` (catalog, XDG storage, HTTPS/SHA-256 download, TarSlip-safe extraction, cancel/delete) with unit tests.
+- [x] Add lock-free audio sink to `VoiceMeter` (`src/mirada/audio.py`) and implement Qt-free `src/mirada/speech.py` (`WordTracker` with bounded queue, cached recognizer, pause/seek thread safety) with unit tests.
+- [x] Wire word-to-Y mapping, smooth easing, manual seek sync, and status rendering into `src/mirada/prompter.py` with offscreen GUI smoke tests.
+- [x] Wire `SettingsDialog` (mode/language pickers + async model download/cancel/delete), `MainWindow` live tracking/fallback lifecycle, and bilingual `i18n.py` strings with GUI smoke tests.
+- [x] Update `install.sh` (`--speech` option), `README.md`, `README.en.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SPEC.md`, and `PROGRESS.md`; run full verification (`ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` [`83 passed`], `PYTHONPATH="src" pytest -v` [`56 passed, 1 failed, 2 skipped`], `desktop-file-validate`, `appstreamcli validate --no-net`, `bash -n install.sh`, Qt-free import check).

@@ -2,6 +2,22 @@
 # Instalador de Mirada — instala en tu usuario (~/.local), sin sudo.
 set -euo pipefail
 
+SPEECH=0
+for arg in "$@"; do
+  case "$arg" in
+    --speech) SPEECH=1 ;;
+    -h|--help)
+      echo "Uso: bash install.sh [--speech]"
+      echo "  --speech  Instala también seguimiento por palabras sin conexión (sherpa-onnx)."
+      exit 0
+      ;;
+    *)
+      echo "Uso: bash install.sh [--speech]" >&2
+      exit 2
+      ;;
+  esac
+done
+
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 APPDIR="$DATA/mirada"
@@ -39,7 +55,11 @@ rm -rf "$APPDIR/venv"
 rm -f "$APPDIR/mirada.py"   # restos de la versión 0.1
 python3 -m venv "$APPDIR/venv"
 "$APPDIR/venv/bin/python" -m pip install --upgrade pip -q
-"$APPDIR/venv/bin/python" -m pip install -q "$SRC"
+PKG="$SRC"
+if [ "$SPEECH" -eq 1 ]; then
+  PKG="$SRC[speech]"
+fi
+"$APPDIR/venv/bin/python" -m pip install -q "$PKG"
 
 ln -sf "$APPDIR/venv/bin/mirada" "$BINDIR/mirada"
 install -m 644 "$SRC/src/mirada/mirada.svg" "$ICONDIR/mirada.svg"
@@ -49,4 +69,7 @@ command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$DAT
 
 echo "==> Listo: $("$BINDIR/mirada" --version)"
 echo "    Abre 'Mirada' desde el menú de aplicaciones o ejecuta: mirada"
+if [ "$SPEECH" -eq 1 ]; then
+  echo "    Seguimiento por palabras: en Ajustes elige Modo de voz → Por palabras y descarga el modelo."
+fi
 case ":$PATH:" in *":$BINDIR:"*) ;; *) echo "Nota: agrega $BINDIR a tu PATH para usar el comando 'mirada'.";; esac

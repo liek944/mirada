@@ -33,7 +33,10 @@ Abre un *issue* con:
 | `src/mirada/config.py` | Configuración, validación y utilidades sin Qt |
 | `src/mirada/i18n.py` | Traducciones de la interfaz (español / inglés), sin Qt |
 | `src/mirada/geometry.py` | Cálculo de posición del notch y ventana flotante, sin Qt |
-| `src/mirada/audio.py` | Detección de voz por volumen |
+| `src/mirada/audio.py` | Detección de voz por volumen y captura de audio, sin Qt |
+| `src/mirada/aligner.py` | Tokenización de guion y alineación deslizante de palabras, sin Qt |
+| `src/mirada/speech_models.py` | Catálogo de modelos EN/ES y descarga segura SHA-256, sin Qt |
+| `src/mirada/speech.py` | Seguimiento de palabras sin conexión (`sherpa-onnx`), sin Qt |
 | `src/mirada/remote.py` | Servidor del control remoto |
 | `src/mirada/prompter.py` | Ventana del prompter |
 | `src/mirada/settings.py` | Diálogo de ajustes |

@@ -12,7 +12,7 @@
 
 - **Notch mode:** a strip centered under the webcam, always on top of other windows.
 - **Floating mode:** a window you can move and resize.
-- **Voice tracking:** scrolls only while you speak. It measures volume locally and never sends audio anywhere.
+- **Voice tracking:** scrolls only while you speak — by volume (default) or offline word recognition (`sherpa-onnx`), never sending audio anywhere.
 - **Sections:** lines starting with `#` become sections you can jump to.
 - **Remote control** from your phone on the same Wi-Fi (optional, off by default).
 - **Language:** Spanish and English interface (configurable in **Settings**).
@@ -44,6 +44,16 @@ bash install.sh
 ```
 
 The installer puts everything in `~/.local` (no sudo) and adds Mirada to your app menu. You can also run `pipx install git+https://github.com/jleiva831/mirada.git`.
+
+For optional offline word tracking (`sherpa-onnx`), install with the `speech` extra:
+
+```bash
+bash install.sh --speech
+# or with pip:
+pip install 'mirada[speech]'
+```
+
+Then open **Settings → Voice mode**, select *By words (offline)*, and download the English or Spanish model directly in Settings (models are stored on demand in `~/.local/share/mirada/models/`).
 
 System libraries: PortAudio (for voice tracking) and `xcb-cursor` (for Qt).
 
@@ -81,7 +91,7 @@ In **Settings** you can pick the interface language, which monitor the prompter 
 
 - **Wayland:** Mirada runs through XWayland so it can stay pinned on top. Set `MIRADA_WAYLAND=1` to force native Wayland, which may lose always-on-top.
 - **Screen sharing:** Linux has no standard way to hide a window from captures. Share a single window instead of the whole screen.
-- **Voice:** it detects that you're speaking from the volume; it doesn't recognize words. In a noisy room, use the 3-second noise calibration in Settings (*Calibrate with 3 s of silence*).
+- **Voice:** **By volume** mode (default) detects speech from microphone loudness; in a noisy room, use **Settings → Calibrate with 3 s of silence** or a headset. With the optional `speech` extra and **By words (offline)** mode, Mirada follows your actual spoken words in English or Spanish using local models stored in `~/.local/share/mirada/models/` so background noise and off-script chatter won't advance the script.
 
 ## Development
 

@@ -12,7 +12,7 @@
 
 - **Modo notch:** franja centrada bajo la webcam, siempre encima de las demás ventanas.
 - **Modo flotante:** ventana que puedes mover y redimensionar.
-- **Seguimiento por voz:** avanza solo mientras hablas (detecta volumen; no envía audio a ningún lado).
+- **Seguimiento por voz:** avanza mientras hablas — por volumen (por defecto) o por reconocimiento de palabras sin conexión (`sherpa-onnx`); no envía audio a ningún lado.
 - **Secciones:** las líneas que empiezan con `#` se convierten en secciones a las que puedes saltar.
 - **Control remoto** desde el teléfono en la misma Wi-Fi (opcional, desactivado por defecto).
 - **Idioma:** interfaz en español e inglés (configurable en **Ajustes**).
@@ -52,6 +52,18 @@ pipx install git+https://github.com/jleiva831/mirada.git
 # o
 uv tool install git+https://github.com/jleiva831/mirada.git
 ```
+
+#### Seguimiento por palabras sin conexión (opcional)
+
+Para que el texto avance solo al pronunciar las palabras del guion (`sherpa-onnx`), instala el extra opcional `speech`:
+
+```bash
+bash install.sh --speech
+# o con pip:
+pip install 'mirada[speech]'
+```
+
+Luego abre **Ajustes → Modo de voz**, elige *Por palabras (sin conexión)* y descarga el modelo de español o inglés desde la misma ventana (los modelos se guardan bajo demanda en `~/.local/share/mirada/models/`).
 
 ### Bibliotecas del sistema
 
@@ -124,7 +136,7 @@ El tráfico va por HTTP sin cifrar: úsalo solo en redes de confianza.
 
 - **Wayland:** Mirada se ejecuta vía XWayland para poder fijarse arriba y quedar sobre otras ventanas. Funciona en GNOME y KDE. Para forzar Wayland nativo: `MIRADA_WAYLAND=1 mirada` (puede perder el «siempre encima»).
 - **Compartir pantalla:** Linux no tiene una forma estándar de ocultar una ventana en capturas. Comparte una ventana concreta, no la pantalla completa.
-- **Voz:** detecta si estás hablando por el volumen, no reconoce palabras. Si hay ruido (ventilador, teclado), usa **Ajustes → Calibrar con 3 s de silencio**, o audífonos con micrófono.
+- **Voz:** por defecto usa el modo **Por volumen**, que detecta si hablas según el nivel del micrófono (si hay ruido de fondo, usa **Ajustes → Calibrar con 3 s de silencio** o audífonos). Con el extra opcional `speech` y el modo **Por palabras (sin conexión)**, sigue las palabras reales de tu guion en español o inglés usando modelos locales en `~/.local/share/mirada/models/`, evitando avances por ruidos o comentarios fuera de guion.
 
 La configuración y el guion autoguardado están en `~/.config/mirada/`.
 

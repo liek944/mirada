@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- **Seguimiento por palabras sin conexión (opcional)**: nuevo modo *Por palabras (sin conexión)* en Ajustes mediante `sherpa-onnx` (`pip install 'mirada[speech]'` o `bash install.sh --speech`), que alinea el texto hablado con el guion ignorando ruidos de fondo o comentarios fuera de guion y mantiene el modo *Por volumen* como opción predeterminada y respaldo automático.
+- **Gestor de modelos EN/ES en Ajustes**: descarga bajo demanda de modelos locales de inglés (55 MB) y español (119 MB) en `~/.local/share/mirada/models/` con verificación SHA-256, barra de progreso, cancelación y eliminación.
+
 ## 0.5.0 — 2026-12-01
 
 - **Interfaz bilingüe (español / inglés)**: selector de idioma en Ajustes que traduce editor, ajustes, prompter, ayuda y control remoto sin sobreescribir guiones editados.
