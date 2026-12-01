@@ -1,7 +1,9 @@
 """Diálogo de ajustes."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+import threading
+
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -18,10 +20,19 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import AUDIO_OK, CALIBRATION_SECONDS, VoiceMeter, calibrate, input_devices
-from .config import RANGES
+from .config import RANGES, SPEECH_LANGS, VOICE_MODES
 from .geometry import CAMERA_PRESETS, top_panel_height
 from .i18n import LANGUAGES, tr
 from .prompter import rect_tuple, target_screen
+from .speech import SPEECH_OK
+from .speech_models import (
+    MODELS,
+    DownloadCancelled,
+    delete_model,
+    download_model,
+    is_model_installed,
+    resolve_speech_lang,
+)
 
 
 def screen_label(s, lang: str = "es") -> str:
@@ -33,10 +44,19 @@ def screen_label(s, lang: str = "es") -> str:
 
 
 class SettingsDialog(QDialog):
+    _dl_progress = Signal(int, int)
+    _dl_done = Signal(bool, str)
+
     def __init__(self, conf: dict, parent=None):
         super().__init__(parent)
         self.conf = conf
         self._lang = conf.get("language", "es")  # idioma fijo durante el diálogo; aplica al aceptar
+        self._dl_cancel = threading.Event()
+        self._dl_thread: threading.Thread | None = None
+        self._dl_lang = ""
+        self._downloading = False
+        self._dl_progress.connect(self._on_dl_progress)
+        self._dl_done.connect(self._on_dl_done)
         self.setWindowTitle(self._t("settings.title"))
         f = QFormLayout(self)
 
@@ -123,6 +143,30 @@ class SettingsDialog(QDialog):
             self.voice.setEnabled(False)
         f.addRow(self._t("settings.voice"), self.voice)
 
+        self.voice_mode = QComboBox()
+        for mode in VOICE_MODES:
+            self.voice_mode.addItem(self._t(f"settings.voice_mode_{mode}"), mode)
+        idx = self.voice_mode.findData(conf.get("voice_mode", "volume"))
+        self.voice_mode.setCurrentIndex(max(0, idx))
+        f.addRow(self._t("settings.voice_mode"), self.voice_mode)
+
+        self.speech_lang = QComboBox()
+        self.speech_lang.addItem(self._t("settings.speech_lang_auto"), "auto")
+        for code, label in LANGUAGES:
+            if code in SPEECH_LANGS:
+                self.speech_lang.addItem(label, code)
+        idx = self.speech_lang.findData(conf.get("speech_lang", "auto"))
+        self.speech_lang.setCurrentIndex(max(0, idx))
+        f.addRow(self._t("settings.speech_lang"), self.speech_lang)
+
+        self.model_status = QLabel()
+        self.model_status.setStyleSheet("color: gray")
+        self.model_status.setWordWrap(True)
+        self.model_btn = QPushButton()
+        self.model_btn.clicked.connect(self._toggle_model_action)
+        row = QHBoxLayout(); row.addWidget(self.model_status, 1); row.addWidget(self.model_btn)
+        f.addRow(self._t("settings.model"), row)
+
         self.sens = QSlider(Qt.Orientation.Horizontal); self.sens.setRange(0, 100)
         self.sens.setValue(conf["sensitivity"])
         self.calib_btn = QPushButton(self._t("settings.calib_btn"))
@@ -138,6 +182,12 @@ class SettingsDialog(QDialog):
         f.addRow("", self.calib_msg)
         self._calib_meter: VoiceMeter | None = None
         self._calib_left = 0
+
+        self.voice.toggled.connect(self._update_voice_controls)
+        self.voice_mode.currentIndexChanged.connect(self._update_voice_controls)
+        self.speech_lang.currentIndexChanged.connect(self._update_voice_controls)
+        self.language.currentIndexChanged.connect(self._update_voice_controls)
+        self._update_voice_controls()
 
         self.device = QComboBox()
         self.device.addItem(self._t("settings.mic_default"), "")
@@ -214,7 +264,7 @@ class SettingsDialog(QDialog):
         levels = meter.end_capture()
         meter.stop()
         self.calib_btn.setText(self._t("settings.calib_btn"))
-        self.calib_btn.setEnabled(True)
+        self._update_voice_controls()
         if not levels:
             self.show_calib(self._t("settings.calib_no_audio"))
             return
@@ -229,10 +279,137 @@ class SettingsDialog(QDialog):
         self.calib_msg.setText(msg)
         self.calib_msg.show()
 
+    # ---------- voz y modelos ----------
+    def _target_speech_lang(self) -> str:
+        return resolve_speech_lang(self.speech_lang.currentData() or "auto", self.language.currentData() or self._lang)
+
+    def _update_voice_controls(self, *_):
+        voice_on = self.voice.isChecked() and AUDIO_OK
+        vol_active = voice_on and self.voice_mode.currentData() == "volume"
+        if not vol_active and self._calib_meter is not None:
+            self._calib_meter.stop()
+            self._calib_meter = None
+            self.calib_btn.setText(self._t("settings.calib_btn"))
+            self.calib_msg.hide()
+        self.sens.setEnabled(vol_active)
+        self.calib_btn.setEnabled(vol_active and self._calib_meter is None)
+
+        self.speech_lang.setEnabled(not self._downloading)
+        self.language.setEnabled(not self._downloading)
+
+        lang = self._dl_lang if self._downloading and self._dl_lang else self._target_speech_lang()
+        spec = MODELS.get(lang)
+        size_mb = spec.size_mb if spec is not None else 0
+        name = spec.name if spec is not None else lang
+
+        if not SPEECH_OK:
+            self.model_status.setText(self._t("settings.model_no_engine"))
+            self.model_btn.setText(self._t("settings.model_download", size=size_mb))
+            self.model_btn.setEnabled(False)
+        elif self._downloading:
+            self.model_btn.setText(self._t("settings.model_cancel"))
+            self.model_btn.setEnabled(not self._dl_cancel.is_set())
+        elif is_model_installed(lang):
+            self.model_status.setText(self._t("settings.model_ready", name=name))
+            self.model_btn.setText(self._t("settings.model_delete"))
+            self.model_btn.setEnabled(True)
+        else:
+            self.model_status.setText(self._t("settings.model_missing", name=name))
+            self.model_btn.setText(self._t("settings.model_download", size=size_mb))
+            self.model_btn.setEnabled(True)
+
+    def _toggle_model_action(self):
+        if self._downloading:
+            self._dl_cancel.set()
+            self.model_btn.setEnabled(False)
+            return
+        if not SPEECH_OK:
+            return
+        lang = self._target_speech_lang()
+        if is_model_installed(lang):
+            try:
+                delete_model(lang)
+            except OSError as e:
+                self._update_voice_controls()
+                self.model_status.setText(self._t("settings.model_error", err=e))
+                return
+            self._update_voice_controls()
+            return
+
+        cancel = threading.Event()
+        self._dl_cancel = cancel
+        self._dl_lang = lang
+        self._downloading = True
+        self._update_voice_controls()
+        self.model_status.setText(self._t("settings.model_downloading", progress="0 %"))
+        t = threading.Thread(
+            target=self._run_download,
+            args=(lang, cancel),
+            daemon=True,
+            name="mirada-model-download",
+        )
+        self._dl_thread = t
+        t.start()
+
+    def _run_download(self, lang: str, cancel: threading.Event) -> None:
+        def on_progress(downloaded: int, total: int) -> None:
+            if cancel.is_set():
+                return
+            try:
+                self._dl_progress.emit(int(downloaded), int(total))
+            except RuntimeError:
+                pass
+
+        ok = False
+        err = ""
+        try:
+            download_model(lang, on_progress=on_progress, cancel=cancel)
+            ok = True
+        except DownloadCancelled:
+            cancel.set()
+        except Exception as e:
+            err = str(e) or type(e).__name__
+        try:
+            self._dl_done.emit(ok, err)
+        except RuntimeError:
+            pass
+
+    def _on_dl_progress(self, downloaded: int, total: int) -> None:
+        if not self._downloading or self._dl_cancel.is_set():
+            return
+        if total > 0:
+            progress = f"{min(100, int(downloaded * 100 / total))} %"
+        else:
+            progress = f"{downloaded / (1024 * 1024):.1f} MB"
+        self.model_status.setText(self._t("settings.model_downloading", progress=progress))
+
+    def _on_dl_done(self, ok: bool, err: str) -> None:
+        cancelled = self._dl_cancel.is_set()
+        self._downloading = False
+        self._dl_thread = None
+        self._dl_lang = ""
+        self._update_voice_controls()
+        if not ok:
+            if cancelled or not err:
+                self.model_status.setText(self._t("settings.model_cancelled"))
+            else:
+                self.model_status.setText(self._t("settings.model_error", err=err))
+
     def done(self, r):
         if self._calib_meter is not None:
             self._calib_meter.stop()
             self._calib_meter = None
+        if self._downloading:
+            self._dl_cancel.set()
+            self._downloading = False
+        for sig, slot in (
+            (self._dl_progress, self._on_dl_progress),
+            (self._dl_done, self._on_dl_done),
+        ):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
         super().done(r)
 
     def pick_color(self):
@@ -255,6 +432,8 @@ class SettingsDialog(QDialog):
         c["bg_opacity"] = self.opacity.value()
         c["speed"] = self.speed.value()
         c["voice"] = self.voice.isChecked()
+        c["voice_mode"] = self.voice_mode.currentData()
+        c["speech_lang"] = self.speech_lang.currentData()
         c["sensitivity"] = self.sens.value()
         c["input_device"] = self.device.currentData()
         c["countdown"] = self.countdown.value()

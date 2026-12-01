@@ -16,6 +16,8 @@ from .i18n import tr
 from .prompter import Prompter
 from .remote import RemoteBridge
 from .settings import SettingsDialog
+from .speech import WordTracker
+from .speech_models import MODELS, resolve_speech_lang
 
 
 class MainWindow(QMainWindow):
@@ -24,6 +26,7 @@ class MainWindow(QMainWindow):
         self.conf = load_conf()
         self.voice = VoiceMeter()
         self.voice.set_sensitivity(self.conf["sensitivity"])
+        self.word_tracker = WordTracker()
         self.prompter: Prompter | None = None
         self.path: Path | None = None
         self.remote = RemoteBridge()
@@ -164,19 +167,80 @@ class MainWindow(QMainWindow):
         return True
 
     # ---------- prompter ----------
+    def _configure_audio_tracking(
+        self,
+        script_text: str,
+        *,
+        prev_device: str | None = None,
+        seek_word: int | None = None,
+    ) -> None:
+        if not self.conf["voice"]:
+            self.voice.set_audio_sink(None)
+            self.word_tracker.stop()
+            self.voice.stop()
+            return
+
+        need_mic = self.voice.stream is None or (
+            prev_device is not None and prev_device != self.conf["input_device"]
+        )
+        if need_mic and not self.voice.start(self.conf["input_device"]):
+            self.voice.set_audio_sink(None)
+            self.word_tracker.stop()
+            self.status.showMessage(self._t("status.no_mic", err=self.voice.error), 8000)
+            return
+
+        if self.conf["voice_mode"] != "words":
+            self.voice.set_audio_sink(None)
+            self.word_tracker.stop()
+            return
+
+        lang = resolve_speech_lang(self.conf["speech_lang"], self._lang())
+        if self.word_tracker.active and self.word_tracker.lang == lang:
+            self.voice.set_audio_sink(self.word_tracker.push_audio)
+            if seek_word is not None:
+                self.word_tracker.seek(seek_word)
+            return
+
+        self.voice.set_audio_sink(None)
+        if self.word_tracker.start(script_text, lang):
+            self.voice.set_audio_sink(self.word_tracker.push_audio)
+            if seek_word is not None:
+                self.word_tracker.seek(seek_word)
+            return
+
+        code = self.word_tracker.error_code
+        if code == "no_engine":
+            err = self._t("settings.model_no_engine")
+        elif code == "no_model":
+            spec = MODELS.get(lang)
+            err = self._t("settings.model_missing", name=spec.name if spec else lang)
+        else:
+            err = self.word_tracker.error or code or "error"
+        self.status.showMessage(self._t("status.words_fallback", err=err), 8000)
+
     def start_prompter(self):
         self.stop_prompter()
         self.save_internal()
         self.voice.set_sensitivity(self.conf["sensitivity"])
-        if self.conf["voice"]:
-            if not self.voice.start(self.conf["input_device"]):
-                self.status.showMessage(self._t("status.no_mic", err=self.voice.error), 8000)
-        self.prompter = Prompter(self.conf, self.editor.toPlainText(), self.voice)
+        script_text = self.editor.toPlainText()
+        self._configure_audio_tracking(script_text)
+        self.prompter = Prompter(self.conf, script_text, self.voice, tracker=self.word_tracker)
+        self.prompter.voice_toggled.connect(self._on_prompter_voice_toggled)
         self.prompter.closed.connect(self.on_prompter_closed)
         self.prompter.show()
         self.prompter.raise_()
         self.prompter.activateWindow()
         self.prompter.setFocus()
+
+    def _on_prompter_voice_toggled(self):
+        if self.prompter is None:
+            return
+        seek_word = self.prompter.word_index_for_offset(self.prompter.offset)
+        self._configure_audio_tracking(
+            self.prompter.text,
+            prev_device=self.conf["input_device"],
+            seek_word=seek_word,
+        )
 
     def stop_prompter(self):
         if self.prompter is not None:
@@ -184,6 +248,8 @@ class MainWindow(QMainWindow):
 
     def on_prompter_closed(self):
         self.prompter = None
+        self.voice.set_audio_sink(None)
+        self.word_tracker.stop()
         self.voice.stop()
         save_conf(self.conf)
 
@@ -226,7 +292,6 @@ class MainWindow(QMainWindow):
         old_lang = self._lang()
         d = SettingsDialog(self.conf, self)
         if d.exec():
-            old_voice = self.conf["voice"]
             old_device = self.conf["input_device"]
             d.apply()
             save_conf(self.conf)
@@ -234,14 +299,17 @@ class MainWindow(QMainWindow):
             self.apply_language(old_lang)
             self.apply_remote()
             if self.prompter is not None:
-                if not self.conf["voice"]:
-                    self.voice.stop()
-                elif not old_voice or self.conf["input_device"] != old_device or self.voice.stream is None:
-                    if not self.voice.start(self.conf["input_device"]):
-                        self.status.showMessage(self._t("status.no_mic", err=self.voice.error), 8000)
                 self.prompter.sections = parse_sections(self.prompter.text, self._lang())
                 self.prompter.build_doc()
                 self.prompter.apply_mode()
+                seek_word = self.prompter.word_index_for_offset(self.prompter.offset)
+                self._configure_audio_tracking(
+                    self.prompter.text,
+                    prev_device=old_device,
+                    seek_word=seek_word,
+                )
+                self.prompter._target_offset = self.prompter.offset
+                self.prompter._last_word_idx = seek_word
                 self.prompter.wake()
 
     def show_help(self):
@@ -270,6 +338,8 @@ class MainWindow(QMainWindow):
         self.stop_prompter()
         self.state_timer.stop()
         self.remote.stop()
+        self.voice.set_audio_sink(None)
+        self.word_tracker.shutdown()
         save_conf(self.conf)
         super().closeEvent(e)
 

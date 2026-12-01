@@ -815,3 +815,283 @@ def test_prompter_word_tracking_key_v_resyncs_after_fixed_scroll(qapp, tmp_path,
 
     p.close()
     qapp.processEvents()
+
+
+def test_words_mode_missing_model_falls_back_honestly_and_live_switches(qapp, tmp_path, monkeypatch):
+    from mirada import app as app_mod
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    w = app_mod.MainWindow()
+    w.conf.update(voice=True, voice_mode="words", speech_lang="en", language="en", countdown=0)
+    w.editor.setPlainText("# Intro\n" + ("Palabra uno dos tres cuatro cinco.\n" * 8))
+
+    voice_events: list[tuple[str, str]] = []
+
+    def fake_voice_start(device=""):
+        voice_events.append(("start", device))
+        w.voice.stream = object()
+        w.voice.error = ""
+        return True
+
+    def fake_voice_stop():
+        voice_events.append(("stop", ""))
+        w.voice.stream = None
+
+    monkeypatch.setattr(w.voice, "start", fake_voice_start)
+    monkeypatch.setattr(w.voice, "stop", fake_voice_stop)
+
+    tracker_calls: list[tuple[str, object]] = []
+    tracker_succeeds = False
+    tracker_fail_code = "no_model"
+
+    def fake_tracker_start(script_text: str, lang: str) -> bool:
+        tracker_calls.append(("start", (script_text, lang)))
+        if not tracker_succeeds:
+            w.word_tracker.active = False
+            w.word_tracker.lang = ""
+            w.word_tracker.error_code = tracker_fail_code
+            w.word_tracker.error = f"missing {lang}"
+            return False
+        w.word_tracker.active = True
+        w.word_tracker.lang = lang
+        w.word_tracker.error_code = ""
+        w.word_tracker.error = ""
+        return True
+
+    def fake_tracker_stop():
+        tracker_calls.append(("stop", None))
+        w.word_tracker.active = False
+        w.word_tracker.lang = ""
+
+    def fake_tracker_seek(idx: int):
+        tracker_calls.append(("seek", idx))
+        w.word_tracker.word_index = idx
+
+    def fake_tracker_shutdown():
+        tracker_calls.append(("shutdown", None))
+        w.word_tracker.active = False
+
+    monkeypatch.setattr(w.word_tracker, "start", fake_tracker_start)
+    monkeypatch.setattr(w.word_tracker, "stop", fake_tracker_stop)
+    monkeypatch.setattr(w.word_tracker, "seek", fake_tracker_seek)
+    monkeypatch.setattr(w.word_tracker, "shutdown", fake_tracker_shutdown)
+
+    # 1. Con modelo ausente, inicia el micrófono pero cae limpiamente a volumen con mensaje honesto.
+    w.start_prompter()
+    assert voice_events == [("start", "")]
+    assert w.voice._audio_sink is None
+    assert w.prompter is not None
+    assert w.prompter.using_word_tracking() is False
+    assert "Word tracking unavailable" in w.status.currentMessage()
+    w.stop_prompter()
+    qapp.processEvents()
+
+    # 2. Cuando word_tracker.start() tiene éxito, conecta el sumidero de audio y activa seguimiento.
+    tracker_succeeds = True
+    w.start_prompter()
+    assert w.voice._audio_sink == w.word_tracker.push_audio
+    assert w.prompter is not None
+    assert w.prompter.using_word_tracking() is True
+
+    # 3. Ajustes en vivo: words -> volume detiene el tracker y limpia el sumidero.
+    monkeypatch.setattr(app_mod.SettingsDialog, "exec", lambda self: 1)
+
+    def apply_changes(**changes):
+        monkeypatch.setattr(app_mod.SettingsDialog, "apply", lambda self: self.conf.update(changes))
+        w.open_settings()
+
+    apply_changes(voice_mode="volume")
+    assert w.word_tracker.active is False
+    assert w.voice._audio_sink is None
+    assert w.prompter.using_word_tracking() is False
+
+    # Desplazar manualmente y volver a words -> debe arrancar tracker, conectar sumidero y hacer seek.
+    w.prompter.offset = 120.0
+    expected_seek = w.prompter.word_index_for_offset(w.prompter.offset)
+    tracker_calls.clear()
+    apply_changes(voice_mode="words")
+    assert w.word_tracker.active is True
+    assert w.voice._audio_sink == w.word_tracker.push_audio
+    assert w.prompter.using_word_tracking() is True
+    assert ("seek", expected_seek) in tracker_calls
+    assert w.prompter._target_offset == w.prompter.offset
+    assert w.prompter._last_word_idx == expected_seek
+
+    # Cambio en vivo de idioma de voz (en -> es) reinicia word_tracker con el nuevo idioma.
+    tracker_calls.clear()
+    apply_changes(speech_lang="es")
+    assert w.word_tracker.lang == "es"
+    assert tracker_calls[0][0] == "start" and tracker_calls[0][1][1] == "es"
+
+    # Tecla V en prompter delega a MainWindow._on_prompter_voice_toggled.
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    w.prompter.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert w.conf["voice"] is False
+    assert w.word_tracker.active is False
+    assert w.voice._audio_sink is None
+
+    w.prompter.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert w.conf["voice"] is True
+    assert w.word_tracker.active is True
+    assert w.voice._audio_sink == w.word_tracker.push_audio
+
+    # Fallo de motor (no_engine) muestra el error localizado en status.words_fallback.
+    tracker_succeeds = False
+    tracker_fail_code = "no_engine"
+    apply_changes(speech_lang="en")
+    assert w.voice._audio_sink is None
+    assert "sherpa-onnx" in w.status.currentMessage()
+
+    # Fallo de micrófono en modo words limpia el sumidero, detiene el tracker y muestra status.no_mic.
+    def fail_voice_start(device=""):
+        w.voice.stream = None
+        w.voice.error = "mic unplugged"
+        return False
+
+    monkeypatch.setattr(w.voice, "start", fail_voice_start)
+    w.stop_prompter()
+    qapp.processEvents()
+    w.start_prompter()
+    assert w.voice._audio_sink is None
+    assert w.word_tracker.active is False
+    assert "mic unplugged" in w.status.currentMessage()
+
+    # Al cerrar prompter se detiene el tracker y se limpia el sumidero; al cerrar MainWindow llama shutdown().
+    w.stop_prompter()
+    qapp.processEvents()
+    assert w.word_tracker.active is False
+    assert w.voice._audio_sink is None
+
+    w.close()
+    assert ("shutdown", None) in tracker_calls
+
+
+def test_settings_dialog_voice_mode_and_cancels_download_on_close(qapp, tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from mirada import settings as st
+    from mirada.config import load_conf
+    from mirada.speech_models import DownloadCancelled
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(st, "AUDIO_OK", True)
+    monkeypatch.setattr(st, "SPEECH_OK", True)
+
+    installed: set[str] = set()
+    monkeypatch.setattr(st, "is_model_installed", lambda lang: lang in installed)
+    monkeypatch.setattr(st, "delete_model", lambda lang: installed.discard(lang))
+
+    entered = threading.Event()
+    finished = threading.Event()
+    allow_finish = threading.Event()
+
+    def fake_download(lang, on_progress=None, cancel=None):
+        entered.set()
+        if on_progress is not None:
+            on_progress(50, 100)
+        if allow_finish.is_set():
+            installed.add(lang)
+            finished.set()
+            return tmp_path / lang
+        cancel.wait(timeout=2.0)
+        finished.set()
+        if cancel.is_set():
+            raise DownloadCancelled()
+        installed.add(lang)
+        return tmp_path / lang
+
+    monkeypatch.setattr(st, "download_model", fake_download)
+
+    conf = load_conf()
+    conf.update(language="en", voice=True, voice_mode="volume", speech_lang="auto", sensitivity=64)
+    d = st.SettingsDialog(conf)
+
+    # 1. Cambiar a words deshabilita sensibilidad y calibración preservando el valor; volver a volume rehabilita.
+    assert d.sens.isEnabled() is True
+    assert d.calib_btn.isEnabled() is True
+    d.voice_mode.setCurrentIndex(d.voice_mode.findData("words"))
+    assert d.sens.isEnabled() is False
+    assert d.calib_btn.isEnabled() is False
+    assert d.sens.value() == 64
+
+    d.voice_mode.setCurrentIndex(d.voice_mode.findData("volume"))
+    assert d.sens.isEnabled() is True
+    assert d.calib_btn.isEnabled() is True
+
+    # Si había calibración activa al cambiar a words, se detiene limpiamente y no rehabilita calib_btn.
+    monkeypatch.setattr(st.VoiceMeter, "start", lambda self, dev="": True)
+    monkeypatch.setattr(st.VoiceMeter, "stop", lambda self: None)
+    monkeypatch.setattr(st.QTimer, "singleShot", staticmethod(lambda ms, fn: None))
+    d.start_calibration()
+    assert d._calib_meter is not None
+    d.voice_mode.setCurrentIndex(d.voice_mode.findData("words"))
+    assert d._calib_meter is None
+    d._calib_tick()
+    assert d.calib_btn.isEnabled() is False
+
+    # Con speech_lang="auto", cambiar language actualiza el modelo objetivo manteniendo _lang fijo.
+    d.speech_lang.setCurrentIndex(d.speech_lang.findData("auto"))
+    d.language.setCurrentIndex(d.language.findData("es"))
+    assert "119 MB" in d.model_btn.text()
+    assert d._lang == "en"
+    d.language.setCurrentIndex(d.language.findData("en"))
+
+    # 2. Aplicar voice_mode="words" y speech_lang="en" guarda ambas claves.
+    d.voice_mode.setCurrentIndex(d.voice_mode.findData("words"))
+    d.speech_lang.setCurrentIndex(d.speech_lang.findData("en"))
+    d.apply()
+    assert conf["voice_mode"] == "words"
+    assert conf["speech_lang"] == "en"
+
+    # 3. Clic en model_btn inicia descarga, emite progreso, deshabilita selectores de idioma y cancela al cerrar.
+    d.model_btn.click()
+    assert entered.wait(timeout=2.0)
+    for _ in range(40):
+        qapp.processEvents()
+        if "50 %" in d.model_status.text():
+            break
+        time.sleep(0.005)
+    assert "50 %" in d.model_status.text()
+    assert d.speech_lang.isEnabled() is False
+    assert d.language.isEnabled() is False
+
+    d.reject()
+    assert d._dl_cancel.is_set()
+    d.deleteLater()
+    qapp.processEvents()
+    assert finished.wait(timeout=2.0)
+    qapp.processEvents()
+
+    # 4. Cuando la descarga termina con éxito, model_btn permite eliminar el modelo instalado.
+    entered.clear()
+    finished.clear()
+    allow_finish.set()
+    d2 = st.SettingsDialog(conf)
+    d2.model_btn.click()
+    assert entered.wait(timeout=2.0)
+    assert finished.wait(timeout=2.0)
+    for _ in range(40):
+        qapp.processEvents()
+        if "en" in installed and "Delete" in d2.model_btn.text():
+            break
+        time.sleep(0.005)
+    assert "Installed" in d2.model_status.text()
+    assert d2.model_btn.text() == "Delete"
+
+    d2.model_btn.click()
+    assert "en" not in installed
+    assert "Not downloaded" in d2.model_status.text()
+    assert "Download" in d2.model_btn.text()
+    d2.close()
+
+    # 5. Sin sherpa-onnx (SPEECH_OK=False), model_btn queda deshabilitado con estado honesto.
+    monkeypatch.setattr(st, "SPEECH_OK", False)
+    d3 = st.SettingsDialog(conf)
+    assert d3.model_btn.isEnabled() is False
+    assert "sherpa-onnx" in d3.model_status.text()
+    d3.close()
+    qapp.processEvents()
