@@ -236,3 +236,210 @@ def test_no_screen_guards_and_notch_height_range(qapp, tmp_path, monkeypatch):
     assert p.geometry() == geom_before
     p.close()
     qapp.processEvents()
+
+
+def test_atomic_dirty_autosave(qapp, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from mirada.app import MainWindow
+    from mirada.config import script_file
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    replaces: list[tuple[Path, Path]] = []
+    real_replace = Path.replace
+
+    def spy_replace(self, target):
+        replaces.append((self, Path(target)))
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", spy_replace)
+    w = MainWindow()
+    assert not w._dirty
+    w.save_internal()
+    assert not script_file().exists()
+    assert replaces == []
+
+    w.editor.setPlainText("# Nuevo\nHola")
+    assert w._dirty
+    w.save_internal()
+    assert not w._dirty
+    assert script_file().read_text(encoding="utf-8") == "# Nuevo\nHola"
+    assert not script_file().with_suffix(".md.tmp").exists()
+    assert len(replaces) == 1
+    assert replaces[0][0].name == "guion.md.tmp" and replaces[0][1] == script_file()
+
+    # Sin cambios adicionales no vuelve a escribir en disco.
+    w.save_internal()
+    assert len(replaces) == 1
+
+    # Si falla replace(), conserva _dirty y el guion anterior intacto.
+    def fail_replace(self, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    w.editor.setPlainText("# Fallo\nTexto")
+    w.save_internal()
+    assert w._dirty
+    assert script_file().read_text(encoding="utf-8") == "# Nuevo\nHola"
+
+    monkeypatch.setattr(Path, "replace", real_replace)
+    w.close()
+
+
+def test_file_io_errors_show_localized_warning(qapp, tmp_path, monkeypatch):
+    from mirada import app as app_mod
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    warnings_shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_mod.QMessageBox, "warning",
+                        staticmethod(lambda _p, title, msg: warnings_shown.append((title, msg))))
+
+    w = app_mod.MainWindow()
+    orig_text = w.editor.toPlainText()
+    orig_title = w.windowTitle()
+
+    missing = tmp_path / "no-existe.md"
+    monkeypatch.setattr(app_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a: (str(missing), "")))
+    w.open_file()
+    assert w.path is None
+    assert w.editor.toPlainText() == orig_text
+    assert len(warnings_shown) == 1 and "No se pudo abrir" in warnings_shown[0][1]
+    assert "No se pudo abrir" in w.status.currentMessage()
+
+    # Guardar en un directorio dispara OSError y no pisa self.path ni el título.
+    monkeypatch.setattr(app_mod.QFileDialog, "getSaveFileName", staticmethod(lambda *a: (str(tmp_path), "")))
+    assert w.save_as() is False
+    assert w.path is None
+    assert w.windowTitle() == orig_title
+    assert len(warnings_shown) == 2 and "No se pudo guardar" in warnings_shown[1][1]
+
+    w.conf["language"] = "en"
+    w.path = tmp_path
+    assert w.save_file() is False
+    assert "Could not save" in warnings_shown[2][1]
+    w.close()
+
+
+def test_open_settings_updates_live_voice(qapp, tmp_path, monkeypatch):
+    from mirada import app as app_mod
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    w = app_mod.MainWindow()
+    w.conf.update(voice=False, input_device="")
+    w.start_prompter()
+
+    events: list[tuple[str, str]] = []
+    fail_next = False
+
+    def fake_start(device=""):
+        events.append(("start", device))
+        if fail_next:
+            w.voice.stream = None
+            w.voice.error = "mic busy"
+            return False
+        w.voice.stream = object()
+        w.voice.error = ""
+        return True
+
+    def fake_stop():
+        events.append(("stop", ""))
+        w.voice.stream = None
+
+    monkeypatch.setattr(w.voice, "start", fake_start)
+    monkeypatch.setattr(w.voice, "stop", fake_stop)
+    monkeypatch.setattr(app_mod.SettingsDialog, "exec", lambda self: 1)
+
+    def run_settings(**changes):
+        monkeypatch.setattr(app_mod.SettingsDialog, "apply", lambda self: self.conf.update(changes))
+        w.open_settings()
+
+    run_settings(voice=True, input_device="")
+    assert events == [("start", "")]
+
+    # Mismo dispositivo y stream activo: no reinicia el micrófono.
+    run_settings(font_size=28)
+    assert events == [("start", "")]
+
+    # Cambio de micrófono: reinicia con el nuevo dispositivo.
+    run_settings(input_device="2")
+    assert events == [("start", ""), ("start", "2")]
+
+    # Desactivar voz: detiene el micrófono.
+    run_settings(voice=False)
+    assert events == [("start", ""), ("start", "2"), ("stop", "")]
+
+    # Reactivar con fallo de micrófono: muestra aviso en la barra de estado.
+    fail_next = True
+    run_settings(voice=True, input_device="3")
+    assert events[-1] == ("start", "3")
+    assert "mic busy" in w.status.currentMessage()
+
+    w.stop_prompter()
+    w.close()
+
+
+def test_prompter_scroll_clamped_to_max_offset(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(voice=False, countdown=0)
+    p = Prompter(conf, "# Uno\n" + ("Linea de prueba.\n" * 6), VoiceMeter())
+    hi = p.max_offset()
+    assert hi > 0.0
+
+    for _ in range(int(hi / max(1.0, p.text_rect().height() * 0.5)) + 5):
+        p.handle_remote("fwd", -1)
+    assert p.offset == hi
+
+    p.offset = hi - 1.0
+    p._last -= 1.0
+    p.tick()
+    assert p.offset == hi
+
+    for _ in range(int(hi / max(1.0, p.text_rect().height() * 0.5)) + 5):
+        p.handle_remote("back", -1)
+    assert p.offset == 0.0
+
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, -100000)))
+    assert p.offset == hi
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, 100000)))
+    assert p.offset == 0.0
+
+    p.close()
+    qapp.processEvents()
+
+
+def test_state_timer_gated_by_remote(qapp, tmp_path, monkeypatch):
+    from mirada.app import MainWindow
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    w = MainWindow()
+    assert not w.state_timer.isActive()
+
+    w.conf["remote"] = True
+    w.conf["remote_port"] = 0
+    w.apply_remote()
+    assert w.remote.server is not None
+    assert w.state_timer.isActive()
+    assert len(w.remote.state["sections"]) == 3
+
+    w.conf["remote"] = False
+    w.apply_remote()
+    assert w.remote.server is None
+    assert not w.state_timer.isActive()
+
+    # Si el servidor no pudo abrir el puerto, state_timer no se activa.
+    w.conf["remote"] = True
+    monkeypatch.setattr(w.remote, "start", lambda *a, **kw: "port error")
+    w.apply_remote()
+    assert w.remote.server is None
+    assert not w.state_timer.isActive()
+    w.conf["remote"] = False
+    w.close()

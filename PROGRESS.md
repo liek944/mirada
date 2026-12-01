@@ -5,11 +5,11 @@ Tracking Round 1 bilingual UI finalization, reliability, security, and polish mi
 ---
 
 ## Baseline Verification
-- **Test Regression Baseline:** 48/48 tests passing across 5 test suites (`tests/test_audio.py`, `tests/test_config.py`, `tests/test_geometry.py`, `tests/test_gui_smoke.py`, `tests/test_remote.py`) via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`.
+- **Test Regression Baseline:** 53/53 tests passing across 5 test suites (`tests/test_audio.py`, `tests/test_config.py`, `tests/test_geometry.py`, `tests/test_gui_smoke.py`, `tests/test_remote.py`) via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`.
 - **Lint Status:** `ruff check .` passing with 0 errors.
 - **Desktop & AppStream Metadata:** `desktop-file-validate data/mirada.desktop` and `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing.
 - **Prior Releases:** `v0.1.0`–`v0.4.1` (`main` at `de102aa`, including `.deb`, self-updating `AppImage` + `.zsync`, and AppStream metadata).
-- **Active Roadmap (Round 1 — Bilingual UI Finalization, Reliability & Hardening):** **2/5 COMPLETED** (`I18N-01` `COMPLETED` on `feat/I18N-01-bilingual-es-en-polish`; `HARDEN-01` `COMPLETED` on `fix/HARDEN-01-lifecycle-colors-audio-race`; `HARDEN-02`–`HARDEN-04` `PLANNED`).
+- **Active Roadmap (Round 1 — Bilingual UI Finalization, Reliability & Hardening):** **3/5 COMPLETED** (`I18N-01` `COMPLETED` on `feat/I18N-01-bilingual-es-en-polish`; `HARDEN-01` `COMPLETED` on `fix/HARDEN-01-lifecycle-colors-audio-race`; `HARDEN-02` `COMPLETED` on `fix/HARDEN-02-atomic-io-voice-idle`; `HARDEN-03`–`HARDEN-04` `PLANNED`).
 
 ---
 
@@ -19,7 +19,7 @@ Tracking Round 1 bilingual UI finalization, reliability, security, and polish mi
 | :---: | :---: | :--- | :---: | :---: | :--- | :--- |
 | **1** | **I18N-01** | **Bilingual UI (`es`/`en`) Finalization, Lint Fix & Docs Sync (Effort: S)** | #1, #6 | `COMPLETED` | `src/mirada/i18n.py`<br>`src/mirada/config.py`<br>`src/mirada/app.py`<br>`src/mirada/prompter.py`<br>`src/mirada/settings.py`<br>`src/mirada/remote.py`<br>`tests/test_config.py`<br>`tests/test_gui_smoke.py`<br>`tests/test_remote.py`<br>`README.md`<br>`README.en.md`<br>`CONTRIBUTING.md`<br>`CHANGELOG.md` | Clean `ruff check .` (0 errors) + `43/43` pytest tests across 5 suites + clean `desktop-file-validate` & `appstreamcli validate --no-net`; branch `feat/I18N-01-bilingual-es-en-polish` |
 | **2** | **HARDEN-01** | **Prompter Lifecycle, Color Sanitization & Audio Thread Safety (Effort: M)** | #2, #3, #4, #11 | `COMPLETED` | `src/mirada/prompter.py`<br>`src/mirada/audio.py`<br>`src/mirada/config.py`<br>`src/mirada/settings.py`<br>`tests/test_audio.py`<br>`tests/test_config.py`<br>`tests/test_gui_smoke.py` | Clean `Prompter` screen-signal disconnect on close, `None` screen guard, `notch_height` max `1200`, lock-free `VoiceMeter.feed()` snapshot, `#RRGGBB` validation & HTML escaping; `ruff check .` + `48/48` pytest tests; branch `fix/HARDEN-01-lifecycle-colors-audio-race` |
-| **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency (Effort: M)** | #5, #8, #9, #12 | `PLANNED` | `src/mirada/app.py`<br>`src/mirada/prompter.py`<br>`src/mirada/i18n.py`<br>`tests/test_gui_smoke.py`<br>`tests/test_config.py` | Atomic dirty-checked `guion.md` autosave, `OSError`-safe open/save dialogs, live `VoiceMeter` reconfigure in Settings, `max_offset()` scroll clamp, remote-gated `state_timer`; `ruff check .` + `pytest -v`; branch `fix/HARDEN-02-atomic-io-voice-idle` |
+| **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency (Effort: M)** | #5, #8, #9, #12 | `COMPLETED` | `src/mirada/app.py`<br>`src/mirada/prompter.py`<br>`src/mirada/i18n.py`<br>`tests/test_gui_smoke.py` | Atomic dirty-checked `guion.md` autosave, `OSError`-safe open/save dialogs, live `VoiceMeter` reconfigure in Settings, `max_offset()` scroll clamp, remote-gated `state_timer`; `ruff check .` + `53/53` pytest tests; branch `fix/HARDEN-02-atomic-io-voice-idle` |
 | **4** | **HARDEN-03** | **Remote Control Error Honesty, Token Permissions & Disconnect UX (Effort: S)** | #7, #10, #14 | `PLANNED` | `src/mirada/remote.py`<br>`src/mirada/app.py`<br>`src/mirada/config.py`<br>`src/mirada/i18n.py`<br>`tests/test_remote.py`<br>`tests/test_config.py` | Distinct `RemoteBridge.error` vs URL, `0o600` `config.json` permissions, remote web UI disconnect notice, `pytest.importorskip` in `test_remote.py`; `ruff check .` + `pytest -v`; branch `fix/HARDEN-03-remote-ux-and-security` |
 | **5** | **HARDEN-04** | **Prompter Rendering Polish & Release Readiness (`v0.5.0`) (Effort: S)** | #13, release | `PLANNED` | `src/mirada/prompter.py`<br>`src/mirada/__init__.py`<br>`CHANGELOG.md`<br>`data/io.github.jleiva831.mirada.metainfo.xml`<br>`tests/test_gui_smoke.py` | Clipped `QLinearGradient` fade in `paintEvent`, version/AppStream/CHANGELOG parity, clean `ruff check .`, `pytest -v`, `python -m build`, `desktop-file-validate`, `appstreamcli validate --no-net`; branch `chore/HARDEN-04-render-polish-release` |
 
@@ -49,14 +49,15 @@ Tracking Round 1 bilingual UI finalization, reliability, security, and polish mi
   - [x] Add unit & GUI smoke regression tests and verify `ruff check .` + `QT_QPA_PLATFORM=offscreen pytest -v`.
 
 ### Work Package 3: HARDEN-02 — Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency
-- **Status:** [ ] **PLANNED** (Priority 3 • Effort: M • Branch: `fix/HARDEN-02-atomic-io-voice-idle`)
+- **Status:** [x] **COMPLETED** (Priority 3 • Effort: M • Branch: `fix/HARDEN-02-atomic-io-voice-idle`)
+- **Verification:** `ruff check .` (0 errors), `QT_QPA_PLATFORM=offscreen pytest -v` (`53/53` passed across 5 suites), `desktop-file-validate data/mirada.desktop` (ok), `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` (ok), Qt-free import check on `config.py`, `audio.py`, `geometry.py`, `i18n.py` (ok).
 - **Tasks**:
-  - [ ] Make `MainWindow.save_internal()` write `guion.md` atomically via `.md.tmp` + `replace()` and skip unchanged disk writes with a `_dirty` flag.
-  - [ ] Catch `OSError` in `MainWindow.open_file()` / `save_file()` and display localized error dialogs/status feedback.
-  - [ ] Reconfigure `self.voice` (start/stop/restart device) inside `MainWindow.open_settings()` when the prompter is open.
-  - [ ] Extract `Prompter.max_offset()` and clamp `handle_remote("fwd")` and `wheelEvent()` scrolling to `[0.0, max_offset()]`.
-  - [ ] Run `MainWindow.state_timer` only when remote control is enabled.
-  - [ ] Add regression tests and verify `ruff check .` + `QT_QPA_PLATFORM=offscreen pytest -v`.
+  - [x] Make `MainWindow.save_internal()` write `guion.md` atomically via `.md.tmp` + `replace()` and skip unchanged disk writes with a `_dirty` flag.
+  - [x] Catch `OSError` in `MainWindow.open_file()` / `save_file()` and display localized error dialogs/status feedback.
+  - [x] Reconfigure `self.voice` (start/stop/restart device) inside `MainWindow.open_settings()` when the prompter is open.
+  - [x] Extract `Prompter.max_offset()` and clamp `handle_remote("fwd")` and `wheelEvent()` scrolling to `[0.0, max_offset()]`.
+  - [x] Run `MainWindow.state_timer` only when remote control is enabled.
+  - [x] Add regression tests and verify `ruff check .` + `QT_QPA_PLATFORM=offscreen pytest -v`.
 
 ### Work Package 4: HARDEN-03 — Remote Control Error Honesty, Token Permissions & Disconnect UX
 - **Status:** [ ] **PLANNED** (Priority 4 • Effort: S • Branch: `fix/HARDEN-03-remote-ux-and-security`)

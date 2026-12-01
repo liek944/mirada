@@ -276,6 +276,9 @@ class Prompter(QWidget):
         self.conf["font_size"] = max(10, min(90, int(self.conf["font_size"]) + d))
         self.build_doc()
 
+    def max_offset(self) -> float:
+        return max(0.0, self.doc.size().height() - self.text_rect().height() * 0.3)
+
     def handle_remote(self, cmd: str, i: int):
         self.wake()
         if cmd == "toggle":
@@ -289,7 +292,7 @@ class Prompter(QWidget):
         elif cmd == "slower":
             self.change_speed(-10)
         elif cmd == "fwd":
-            self.offset += self.text_rect().height() * 0.5
+            self.offset = min(self.max_offset(), self.offset + self.text_rect().height() * 0.5)
         elif cmd == "back":
             self.offset = max(0.0, self.offset - self.text_rect().height() * 0.5)
         elif cmd == "restart":
@@ -312,8 +315,7 @@ class Prompter(QWidget):
         self._last = now
         moving = self.moving()
         if moving:
-            max_off = max(0.0, self.doc.size().height() - self.text_rect().height() * 0.3)
-            self.offset = min(max_off, self.offset + float(self.conf["speed"]) * dt)
+            self.offset = min(self.max_offset(), self.offset + float(self.conf["speed"]) * dt)
         if moving or now < self.countdown_end:
             interval = FPS_MOVING
         elif self.conf["voice"] and self.voice.stream is not None:
@@ -373,7 +375,7 @@ class Prompter(QWidget):
 
     def wheelEvent(self, e):
         self.wake()
-        self.offset = max(0.0, self.offset - e.angleDelta().y() * 0.4)
+        self.offset = max(0.0, min(self.max_offset(), self.offset - e.angleDelta().y() * 0.4))
 
     def enterEvent(self, e):
         self.wake()

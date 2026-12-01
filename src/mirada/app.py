@@ -69,11 +69,10 @@ class MainWindow(QMainWindow):
         act("action.settings", self.open_settings, "Ctrl+,")
         act("action.help", self.show_help, "F1")
 
+        self._dirty = False
         self.status = QStatusBar()
         self.setStatusBar(self.status)
-        self.editor.textChanged.connect(self.update_status)
-        self.apply_language()
-        self.apply_remote()
+        self.editor.textChanged.connect(self._on_text_changed)
 
         self.autosave = QTimer(self)
         self.autosave.timeout.connect(self.save_internal)
@@ -81,7 +80,10 @@ class MainWindow(QMainWindow):
 
         self.state_timer = QTimer(self)
         self.state_timer.timeout.connect(self.push_state)
-        self.state_timer.start(500)
+        self.state_timer.setInterval(500)
+
+        self.apply_language()
+        self.apply_remote()
 
     def _lang(self) -> str:
         return self.conf.get("language", "es")
@@ -101,37 +103,67 @@ class MainWindow(QMainWindow):
         self.remote.lang = lang
         self.update_status()
 
+    def _on_text_changed(self):
+        self._dirty = True
+        self.update_status()
+
     # ---------- archivos ----------
     def save_internal(self):
+        if not self._dirty:
+            return
         try:
             path = script_file()
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(self.editor.toPlainText(), encoding="utf-8")
+            tmp = path.with_suffix(".md.tmp")
+            tmp.write_text(self.editor.toPlainText(), encoding="utf-8")
+            tmp.replace(path)
+            self._dirty = False
         except OSError:
             pass
 
     def open_file(self):
         fn, _ = QFileDialog.getOpenFileName(self, self._t("file.open_title"), str(Path.home()),
                                             self._t("file.open_filter"))
-        if fn:
-            self.path = Path(fn)
-            self.editor.setPlainText(self.path.read_text(encoding="utf-8", errors="replace"))
-            self.setWindowTitle(f"{APP} — {self.path.name}")
+        if not fn:
+            return
+        path = Path(fn)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            msg = self._t("file.open_error", path=path, err=e)
+            self.status.showMessage(msg, 8000)
+            QMessageBox.warning(self, self._t("file.open_title"), msg)
+            return
+        self.path = path
+        self.editor.setPlainText(text)
+        self.setWindowTitle(f"{APP} — {self.path.name}")
 
-    def save_file(self):
+    def save_file(self) -> bool:
         if self.path is None:
             return self.save_as()
-        self.path.write_text(self.editor.toPlainText(), encoding="utf-8")
+        try:
+            self.path.write_text(self.editor.toPlainText(), encoding="utf-8")
+        except OSError as e:
+            msg = self._t("file.save_error", path=self.path, err=e)
+            self.status.showMessage(msg, 8000)
+            QMessageBox.warning(self, self._t("file.save_title"), msg)
+            return False
         self.status.showMessage(self._t("status.saved", path=self.path), 3000)
+        return True
 
-    def save_as(self):
+    def save_as(self) -> bool:
         fn, _ = QFileDialog.getSaveFileName(self, self._t("file.save_title"),
                                             str(Path.home() / self._t("file.save_default")),
                                             self._t("file.save_filter"))
-        if fn:
-            self.path = Path(fn)
-            self.save_file()
-            self.setWindowTitle(f"{APP} — {self.path.name}")
+        if not fn:
+            return False
+        old_path = self.path
+        self.path = Path(fn)
+        if not self.save_file():
+            self.path = old_path
+            return False
+        self.setWindowTitle(f"{APP} — {self.path.name}")
+        return True
 
     # ---------- prompter ----------
     def start_prompter(self):
@@ -163,7 +195,13 @@ class MainWindow(QMainWindow):
             self.remote_url = self.remote.start(
                 int(self.conf["remote_port"]), self.conf["remote_token"], lang=self._lang()
             )
+            if self.remote.server is not None:
+                self.push_state()
+                self.state_timer.start(500)
+            else:
+                self.state_timer.stop()
         else:
+            self.state_timer.stop()
             self.remote.stop()
             self.remote_url = ""
         self.update_status()
@@ -189,15 +227,23 @@ class MainWindow(QMainWindow):
         old_lang = self._lang()
         d = SettingsDialog(self.conf, self)
         if d.exec():
+            old_voice = self.conf["voice"]
+            old_device = self.conf["input_device"]
             d.apply()
             save_conf(self.conf)
             self.voice.set_sensitivity(self.conf["sensitivity"])
             self.apply_language(old_lang)
             self.apply_remote()
             if self.prompter is not None:
+                if not self.conf["voice"]:
+                    self.voice.stop()
+                elif not old_voice or self.conf["input_device"] != old_device or self.voice.stream is None:
+                    if not self.voice.start(self.conf["input_device"]):
+                        self.status.showMessage(self._t("status.no_mic", err=self.voice.error), 8000)
                 self.prompter.sections = parse_sections(self.prompter.text, self._lang())
                 self.prompter.build_doc()
                 self.prompter.apply_mode()
+                self.prompter.wake()
 
     def show_help(self):
         txt = f"{APP} {__version__}\n\n{self._t('help.body')}"
@@ -219,6 +265,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         self.save_internal()
         self.stop_prompter()
+        self.state_timer.stop()
         self.remote.stop()
         save_conf(self.conf)
         super().closeEvent(e)

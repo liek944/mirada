@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01` Completed; `HARDEN-02`–`HARDEN-04` Planned)  
-**Baseline Verified:** 48/48 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
+**Updated:** 2026-12-01 (`I18N-01`, `HARDEN-01`, `HARDEN-02` Completed; `HARDEN-03`–`HARDEN-04` Planned)  
+**Baseline Verified:** 53/53 tests passing across 5 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing  
 **Prior Releases:** `v0.1.0` through `v0.4.1` (`de102aa` on `main`, plus AppImage `.zsync` update info and AppStream metadata)  
-**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `2/5 COMPLETED`, `HARDEN-02` Next)
+**Active Roadmap:** Round 1 — Bilingual UI Finalization, Reliability & Hardening (`I18N-01`, `HARDEN-01` through `HARDEN-04`, `3/5 COMPLETED`, `HARDEN-03` Next)
 
 ---
 
@@ -11,8 +11,8 @@
 **What this repo does:** Mirada is a Linux desktop teleprompter (Python 3.10+ / PySide6 / NumPy / sounddevice) that displays a script in an always-on-top notch strip directly under the webcam or in a resizable floating window, advances text automatically while the user speaks using local volume tracking with 3-second noise calibration, jumps between `#` sections, and offers an optional local-Wi-Fi HTTP remote control. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
 **Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** The core geometry math, voice calibration logic, bilingual UI (`I18N-01`), prompter lifecycle/color/audio-race fixes (`HARDEN-01`), and `.deb`/AppImage packaging pipelines are compact and well-tested (`48/48` green, `ruff check .` 0 errors), **but fix remaining must-fix finding #5 (`HARDEN-02`) before tagging the next release (`v0.5.0`)** — script file open/save/autosave operations still lack atomic writes and `OSError` handling, alongside live voice settings, scroll upper-bound clamping, idle timer gating (`HARDEN-02`), and remote UX/security (`HARDEN-03`).  
-**Lean Opportunity:** Stop unconditional 5 s idle disk writes (`autosave`) and 500 ms `parse_sections()` polling when remote control is off, replace the 30-iteration per-frame fade loop in `Prompter.paintEvent()` with a single `QLinearGradient` clipped to the rounded window path, and confirm whether unused module-level aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`) are needed for compatibility.
+**Verdict:** All 6 Must-Fix audit items (#1–#6), bilingual UI (`I18N-01`), prompter lifecycle/color/audio-race fixes (`HARDEN-01`), and atomic/dirty script autosave, `OSError`-safe file dialogs, live voice settings, scroll clamping, and idle remote timer gating (`HARDEN-02`) are complete and verified (`53/53` green, `ruff check .` 0 errors). Remaining before tagging `v0.5.0`: remote UX/security (`HARDEN-03`: error honesty, `0600` config permissions, disconnect notice) and prompter render polish/release parity (`HARDEN-04`).  
+**Lean Opportunity:** Replace the 30-iteration per-frame fade loop in `Prompter.paintEvent()` with a single `QLinearGradient` clipped to the rounded window path, and confirm whether unused module-level aliases (`HELP`, `SAMPLE`, `REMOTE_PAGE`) are needed for compatibility (`HARDEN-04`).
 
 ---
 
@@ -60,7 +60,7 @@
    - **Fix:** Validate `text_color` and `accent_color` against `^#[0-9a-fA-F]{6}$` in `config.sanitize()` (falling back to `DEFAULTS`) and escape them in `build_doc()`.
    - **If we skip it:** Hand-edited or corrupted color values in `config.json` break prompter rendering or silently turn script text black.
 
-5. **Non-atomic autosave and unguarded file open/save crash on I/O errors** (`src/mirada/app.py:L105-L135`)
+5. **[Resolved in `HARDEN-02`] Non-atomic autosave and unguarded file open/save crash on I/O errors** (`src/mirada/app.py:L105-L135`)
    - **What this is:** Script persistence (`save_internal()`, `open_file()`, `save_file()`, `save_as()`).
    - **Problem:** Unlike `save_conf()` (which writes `.tmp` and calls `replace()`), `save_internal()` overwrites `~/.config/mirada/guion.md` directly every 5 seconds, risking a 0-byte truncated script on crash or full disk. Meanwhile `open_file()` (`L118`) and `save_file()` (`L124`) do not catch `OSError`, so selecting an unreadable file or read-only directory raises an unhandled exception from the Qt slot.
    - **Fix:** Write `guion.md` atomically via `.md.tmp` + `replace()` (only when dirty), and wrap `open_file()` / `save_file()` in `try ... except OSError` displaying localized `QMessageBox.warning` / status errors.
@@ -82,13 +82,13 @@
    - **Fix:** Track `self.remote.error` separately (or return `""` on failure while setting `self.remote.error`), and display error text cleanly in status/help without pretending it is a URL.
    - **If we skip it:** Users with a port conflict get confusing help instructions telling them to open an error message on their phone.
 
-8. **Toggling voice or changing microphone in Settings while prompter is open does not update `VoiceMeter`** (`src/mirada/app.py:L188-L201`)
+8. **[Resolved in `HARDEN-02`] Toggling voice or changing microphone in Settings while prompter is open does not update `VoiceMeter`** (`src/mirada/app.py:L188-L201`)
    - **What this is:** Live settings application in `MainWindow.open_settings()` while `self.prompter is not None`.
    - **Problem:** `open_settings()` calls `self.voice.set_sensitivity(...)`, `build_doc()`, and `apply_mode()`, but never starts, stops, or restarts `self.voice` when `conf["voice"]` or `conf["input_device"]` changed.
    - **Fix:** When `self.prompter is not None`, stop `self.voice` if `voice` was turned off, or (re)start `self.voice` with `self.conf["input_device"]` if `voice` was enabled or the device changed (surfacing `status.no_mic` on error).
    - **If we skip it:** Switching microphones or enabling voice tracking in Settings silently does nothing until the user closes and relaunches the prompter.
 
-9. **Remote Forward and mouse wheel down can scroll past the bottom of the script** (`src/mirada/prompter.py:L245-L246`, `L269-L270`, `L328-L330`)
+9. **[Resolved in `HARDEN-02`] Remote Forward and mouse wheel down can scroll past the bottom of the script** (`src/mirada/prompter.py:L245-L246`, `L269-L270`, `L328-L330`)
    - **What this is:** Manual scroll offset updates in `Prompter.handle_remote("fwd")` and `Prompter.wheelEvent()`.
    - **Problem:** `tick()` clamps `self.offset` to `max_off = max(0.0, self.doc.size().height() - self.text_rect().height() * 0.3)` (`L269-L270`), but `handle_remote("fwd")` and `wheelEvent()` only clamp the lower bound (`>= 0.0`), allowing scrolling arbitrarily far into empty black space.
    - **Fix:** Extract a `max_offset()` helper and clamp `self.offset` to `[0.0, self.max_offset()]` across `tick()`, `handle_remote()`, and `wheelEvent()`.
@@ -106,7 +106,7 @@
     - **Fix:** Guard `if scr is None: return` in `apply_mode()` / `update_panel_hint()`, and align `SettingsDialog.nh` range with `RANGES["notch_height"]` (`(60, 1200)`).
     - **If we skip it:** Transient zero-screen states crash the UI, and high-DPI users lose configured `notch_height > 800` when saving unrelated settings.
 
-12. **Idle background disk and CPU churn from unconditional timers** (`src/mirada/app.py:L78-L84`, `L105-L111`, `L178-L185`)
+12. **[Resolved in `HARDEN-02`] Idle background disk and CPU churn from unconditional timers** (`src/mirada/app.py:L78-L84`, `L105-L111`, `L178-L185`)
     - **What this is:** `MainWindow.autosave` (5 s) and `MainWindow.state_timer` (500 ms).
     - **Problem:** `autosave` rewrites `guion.md` to SSD every 5 seconds indefinitely even when the document has not changed, and `state_timer` calls `parse_sections(self.editor.toPlainText(), ...)` twice per second even when `conf["remote"]` is `False`.
     - **Fix:** Track a `_dirty` flag toggled by `editor.textChanged` so `save_internal()` skips unchanged writes, and start/stop `state_timer` inside `apply_remote()` only when the remote server is active.
@@ -155,7 +155,7 @@
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **1** | **I18N-01** | **Bilingual UI (`es`/`en`) Finalization, Lint Fix & Docs Sync** | #1, #6 | S | `COMPLETED` | `feat/I18N-01-bilingual-es-en-polish` |
 | **2** | **HARDEN-01** | **Prompter Lifecycle, Color Sanitization & Audio Thread Safety** | #2, #3, #4, #11 | M | `COMPLETED` | `fix/HARDEN-01-lifecycle-colors-audio-race` |
-| **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency** | #5, #8, #9, #12 | M | `PLANNED` | `fix/HARDEN-02-atomic-io-voice-idle` |
+| **3** | **HARDEN-02** | **Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency** | #5, #8, #9, #12 | M | `COMPLETED` | `fix/HARDEN-02-atomic-io-voice-idle` |
 | **4** | **HARDEN-03** | **Remote Control Error Honesty, Token Permissions & Disconnect UX** | #7, #10, #14 | S | `PLANNED` | `fix/HARDEN-03-remote-ux-and-security` |
 | **5** | **HARDEN-04** | **Prompter Rendering Polish & Release Readiness (`v0.5.0`)** | #13, release parity | S | `PLANNED` | `chore/HARDEN-04-render-polish-release` |
 
@@ -175,12 +175,12 @@
 - [x] Add regression tests covering prompter open/close screen-signal cleanup, invalid color rejection/escaping, `notch_height` upper bound, and concurrent `feed()`/`end_capture()` safety.
 
 ### HARDEN-02: Atomic Script I/O, Error Dialogs, Live Voice Settings & Idle Efficiency
-- [ ] Make `MainWindow.save_internal()` (`src/mirada/app.py`) write `~/.config/mirada/guion.md` atomically via `.md.tmp` + `replace()` and skip writes when editor content is unchanged (`_dirty` flag).
-- [ ] Catch `OSError` in `MainWindow.open_file()` and `save_file()`, surfacing localized error feedback (`src/mirada/i18n.py`) instead of unhandled tracebacks.
-- [ ] Update `MainWindow.open_settings()` to start, stop, or restart `self.voice` when `voice` or `input_device` changes while `self.prompter` is open.
-- [ ] Extract `Prompter.max_offset()` and clamp `self.offset` in `handle_remote("fwd")` and `wheelEvent()` as well as `tick()`.
-- [ ] Start `MainWindow.state_timer` only when `conf["remote"]` is active (stop it when disabled) to eliminate idle 500 ms `parse_sections()` polling.
-- [ ] Add regression tests covering atomic/dirty autosave, file I/O error handling, live voice setting changes, scroll upper-bound clamping, and idle timer gating.
+- [x] Make `MainWindow.save_internal()` (`src/mirada/app.py`) write `~/.config/mirada/guion.md` atomically via `.md.tmp` + `replace()` and skip writes when editor content is unchanged (`_dirty` flag).
+- [x] Catch `OSError` in `MainWindow.open_file()` and `save_file()`, surfacing localized error feedback (`src/mirada/i18n.py`) instead of unhandled tracebacks.
+- [x] Update `MainWindow.open_settings()` to start, stop, or restart `self.voice` when `voice` or `input_device` changes while `self.prompter` is open.
+- [x] Extract `Prompter.max_offset()` and clamp `self.offset` in `handle_remote("fwd")` and `wheelEvent()` as well as `tick()`.
+- [x] Start `MainWindow.state_timer` only when `conf["remote"]` is active (stop it when disabled) to eliminate idle 500 ms `parse_sections()` polling.
+- [x] Add regression tests covering atomic/dirty autosave, file I/O error handling, live voice setting changes, scroll upper-bound clamping, and idle timer gating.
 
 ### HARDEN-03: Remote Control Error Honesty, Token Permissions & Disconnect UX
 - [ ] Separate `RemoteBridge.error` from the returned URL in `src/mirada/remote.py:start()` and update `MainWindow.apply_remote()`, `show_help()`, and `update_status()` (`src/mirada/app.py`) so port-bind errors are displayed honestly as errors rather than as phone URLs.

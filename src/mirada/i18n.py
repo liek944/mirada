@@ -92,6 +92,14 @@ TEXTS: dict[str, tuple[str, str]] = {
     "file.save_title": ("Guardar guion", "Save script"),
     "file.save_default": ("guion.md", "script.md"),
     "file.save_filter": ("Markdown (*.md);;Texto (*.txt)", "Markdown (*.md);;Text (*.txt)"),
+    "file.open_error": (
+        "No se pudo abrir {path}: {err}",
+        "Could not open {path}: {err}",
+    ),
+    "file.save_error": (
+        "No se pudo guardar {path}: {err}",
+        "Could not save {path}: {err}",
+    ),
     "status.saved": ("Guardado en {path}", "Saved to {path}"),
     "status.no_mic": (
         "Micrófono no disponible, avance a velocidad fija: {err}",
