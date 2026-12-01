@@ -52,7 +52,6 @@ class WordTracker:
         self.error_code: str = ""
         self.lang: str = ""
         self.word_index: int = -1
-        self.last_heard: str = ""
 
         self._queue: queue.Queue[tuple[Any, int, int] | object | None] = queue.Queue(maxsize=_QUEUE_MAXSIZE)
         self._state_lock = threading.Lock()
@@ -87,7 +86,6 @@ class WordTracker:
         with self._state_lock:
             self._aligner = None
             self.word_index = -1
-            self.last_heard = ""
 
         spec = MODELS.get(lang)
         if spec is None:
@@ -127,7 +125,6 @@ class WordTracker:
         with self._state_lock:
             self._aligner = aligner
             self.word_index = -1
-            self.last_heard = ""
             self._seek_seq += 1
 
         self._drain_queue()
@@ -163,7 +160,6 @@ class WordTracker:
                 self.word_index = self._aligner.cursor
             else:
                 self.word_index = max(-1, int(word_index))
-            self.last_heard = ""
             self._seek_seq += 1
             self._reset_pending.set()
             if not self._stop.is_set():
@@ -230,16 +226,19 @@ class WordTracker:
                 self.active = False
             return
 
+        prev_text = ""
         try:
             while not self._stop.is_set():
                 if self._paused.is_set():
                     self._reset_pending.set()
+                    prev_text = ""
                     if not self._stop.is_set():
                         self._drain_queue()
                 elif self._reset_pending.is_set():
                     should_reset, _ = self._consume_reset()
                     if should_reset:
                         recognizer.reset(stream)
+                        prev_text = ""
                         continue
 
                 try:
@@ -251,6 +250,7 @@ class WordTracker:
                     break
                 if self._paused.is_set():
                     self._reset_pending.set()
+                    prev_text = ""
                     if not self._stop.is_set():
                         self._drain_queue()
                     continue
@@ -260,6 +260,7 @@ class WordTracker:
                 need_reset, seq = self._consume_reset()
                 if need_reset:
                     recognizer.reset(stream)
+                    prev_text = ""
 
                 samples, samplerate, chunk_seq = item
                 if chunk_seq != seq:
@@ -279,6 +280,9 @@ class WordTracker:
                 if endpoint:
                     recognizer.reset(stream)
 
+                if not endpoint and text == prev_text:
+                    continue
+
                 with self._state_lock:
                     if (
                         seq != self._seek_seq
@@ -286,10 +290,10 @@ class WordTracker:
                         or self._stop.is_set()
                         or self._paused.is_set()
                     ):
+                        prev_text = ""
                         continue
                     new_idx = aligner.commit_endpoint(text) if endpoint else aligner.feed_partial(text)
-                    if text:
-                        self.last_heard = text
+                    prev_text = "" if endpoint else text
                     if new_idx is not None:
                         self.word_index = new_idx
         except Exception as e:

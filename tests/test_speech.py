@@ -142,7 +142,6 @@ def test_word_tracker_streams_audio_and_caches_recognizer(monkeypatch, tmp_path)
     rec_en = created[0]
     wt.push_audio(("alpha bravo", False), 48000)
     _wait_until(lambda: wt.word_index == 1)
-    assert wt.last_heard == "alpha bravo"
 
     wt.push_audio(("alpha bravo charlie delta", True), 48000)
     _wait_until(lambda: wt.word_index == 3)
@@ -249,7 +248,6 @@ def test_word_tracker_pause_drains_and_seek_resets_without_stale_advance(monkeyp
     events_before_seek = len(rec.events)
     wt.seek(5)
     assert wt.word_index == 5
-    assert wt.last_heard == ""
     # El hilo principal nunca debe tocar reset() directamente
     assert all(tid != main_tid for _ev, tid in rec.events)
 
@@ -260,7 +258,6 @@ def test_word_tracker_pause_drains_and_seek_resets_without_stale_advance(monkeyp
     # El worker debe resetear antes de aceptar audio posterior al seek y avanzar desde el índice 5
     wt.push_audio(("wsix", False), 16000)
     _wait_until(lambda: wt.word_index == 6)
-    assert wt.last_heard == "wsix"
     assert sum(1 for ev, _tid in rec.events if ev == "reset") > resets_before_seek
     events_after_seek = rec.events[events_before_seek:]
     seek_reset_pos = [i for i, (ev, _tid) in enumerate(events_after_seek) if ev == "reset"]
@@ -355,3 +352,56 @@ def test_build_recognizer_passes_expected_sherpa_args(monkeypatch, tmp_path):
         "decoding_method": "greedy_search",
         "provider": "cpu",
     }
+
+
+def test_word_tracker_skips_unchanged_partials_until_endpoint(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    created: list[_FakeRecognizer] = []
+
+    def factory(spec: ModelSpec, path: Path) -> _FakeRecognizer:
+        rec = _FakeRecognizer(spec, path)
+        created.append(rec)
+        return rec
+
+    wt = WordTracker()
+    assert wt.start("alpha alpha bravo charlie", "en", recognizer_factory=factory) is True
+
+    partials: list[str] = []
+    endpoints: list[str] = []
+    aligner = wt._aligner
+    assert aligner is not None
+    orig_partial = aligner.feed_partial
+    orig_endpoint = aligner.commit_endpoint
+
+    def spy_partial(text: str):
+        partials.append(text)
+        return orig_partial(text)
+
+    def spy_endpoint(text: str):
+        endpoints.append(text)
+        return orig_endpoint(text)
+
+    monkeypatch.setattr(aligner, "feed_partial", spy_partial)
+    monkeypatch.setattr(aligner, "commit_endpoint", spy_endpoint)
+
+    for _ in range(5):
+        wt.push_audio(("offscript chatter", False), 16000)
+    wt.push_audio(("offscript chatter alpha", False), 16000)
+    _wait_until(lambda: wt.word_index == 0)
+    assert partials == ["offscript chatter", "offscript chatter alpha"]
+
+    # Identical partials stay skipped even after decoding all 3 duplicate chunks
+    stream = created[0].streams[0]
+    for _ in range(3):
+        wt.push_audio(("offscript chatter alpha", False), 16000)
+    _wait_until(lambda: stream.decode_calls == 9)
+    assert partials == ["offscript chatter", "offscript chatter alpha"]
+
+    # Endpoint commits and clears prev_text so the next utterance advances cleanly
+    wt.push_audio(("offscript chatter alpha", True), 16000)
+    _wait_until(lambda: len(endpoints) == 1)
+    assert endpoints == ["offscript chatter alpha"]
+
+    wt.push_audio(("alpha", False), 16000)
+    _wait_until(lambda: wt.word_index == 1)
+    wt.shutdown()

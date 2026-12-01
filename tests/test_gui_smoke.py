@@ -956,10 +956,12 @@ def test_words_mode_missing_model_falls_back_honestly_and_live_switches(qapp, tm
     assert w.word_tracker.active is False
     assert w.voice._audio_sink is None
 
+    tracker_calls.clear()
     w.prompter.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
     assert w.conf["voice"] is True
     assert w.word_tracker.active is True
     assert w.voice._audio_sink == w.word_tracker.push_audio
+    assert [c[0] for c in tracker_calls].count("seek") == 1
 
     # Fallo de motor (no_engine) muestra el error localizado en status.words_fallback.
     tracker_succeeds = False
@@ -1165,4 +1167,116 @@ def test_calibration_cancel_and_restart_ignores_stale_singleshot(qapp, tmp_path,
     d.reject()
     scheduled[2]()
     assert len(scheduled) == 3
+    qapp.processEvents()
+
+
+def test_prompter_manual_jump_and_scroll_survive_relayout(qapp, tmp_path, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(voice=True, voice_mode="words", countdown=0, mode="notch", notch_height=140, camera_x_pct=50)
+    voice = VoiceMeter()
+    voice.stream = object()
+    tracker = _FakeWordTracker(active=True, word_index=-1)
+    script = (
+        "# Uno\n"
+        + ("Primera seccion con varias palabras largas para rellenar.\n" * 8)
+        + "# Dos\n"
+        + ("Segunda seccion donde debemos permanecer tras remaquetar.\n" * 8)
+    )
+    p = Prompter(conf, script, voice, tracker=tracker)
+    p.jump_section(1)
+    sec1_offset = p.offset
+    sec1_seek = tracker.seeks[-1]
+    assert sec1_offset > 100.0 and sec1_seek >= 0
+
+    # Mover la cámara (relayout) no debe devolver el prompter hacia la sección anterior
+    p.move_camera(1)
+    assert p.offset == sec1_offset
+    assert p._target_offset == sec1_offset
+    for _ in range(5):
+        p._last = time.monotonic() - 0.1
+        p.tick()
+    assert p.offset == sec1_offset
+
+    # Cambiar el tamaño de fuente tras un salto manual mantiene la sección destino
+    p.change_font(4)
+    expected_after_font = max(0.0, p.section_y[1] - 4)
+    assert p.offset == pytest.approx(expected_after_font)
+    assert p._target_offset == p.offset
+    p._last = time.monotonic() - 0.1
+    p.tick()
+    assert p.offset == pytest.approx(expected_after_font)
+
+    # Desplazamiento manual con rueda tampoco retrocede tras relayout
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, -180)))
+    scrolled_offset = p.offset
+    p.move_camera(-1)
+    assert p._target_offset == scrolled_offset
+    p._last = time.monotonic() - 0.1
+    p.tick()
+    assert p.offset == scrolled_offset
+
+    # Una vez que avanza una palabra hablada, relayout sí recalcula _target_offset para esa palabra
+    spoken_idx = sec1_seek + 2
+    tracker.word_index = spoken_idx
+    p._last = time.monotonic() - 0.05
+    p.tick()
+    p.change_font(-4)
+    assert p._target_offset == p.target_offset_for_word(spoken_idx)
+
+    p.close()
+    qapp.processEvents()
+
+
+def test_prompter_word_y_handles_collapsed_spaces_tabs_and_emojis(qapp, tmp_path, monkeypatch):
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(voice=False, countdown=0, mode="floating", float_geometry=[20, 20, 320, 200], font_size=24)
+    spaced_para = "  \t  ".join(f"espacio{i:02d}" for i in range(28))
+    emoji_para = " ".join(f"😀🚀🎉 emoji{i:02d} 🔥" for i in range(18))
+    p = Prompter(conf, f"{spaced_para}\n{emoji_para}\n", VoiceMeter())
+
+    lay = p.doc.documentLayout()
+    blocks: dict[int, tuple[float, object, str]] = {}
+    blk = p.doc.begin()
+    idx = 0
+    while blk.isValid():
+        blocks[idx] = (lay.blockBoundingRect(blk).top(), blk.layout(), blk.text())
+        blk = blk.next()
+        idx += 1
+
+    # Cada word_y debe coincidir con la línea visual real que renderiza w.raw
+    per_block_y: dict[int, set[float]] = {0: set(), 1: set()}
+    for w, wy in zip(p.words, p.word_y, strict=True):
+        top, blk_layout, blk_text = blocks[w.block_index]
+        raw_u16 = blk_text.encode("utf-16-le")
+        matched_lines = [
+            top + blk_layout.lineAt(li).y()
+            for li in range(blk_layout.lineCount())
+            if w.raw in raw_u16[
+                2 * blk_layout.lineAt(li).textStart():
+                2 * (blk_layout.lineAt(li).textStart() + blk_layout.lineAt(li).textLength())
+            ].decode("utf-16-le")
+        ]
+        assert matched_lines == [wy], f"word {w.raw!r} mapped to {wy}, rendered on {matched_lines}"
+        per_block_y[w.block_index].add(wy)
+
+    # Confirmar que ambos párrafos efectivamente se envolvieron en múltiples líneas
+    assert len(per_block_y[0]) >= 3
+    assert len(per_block_y[1]) >= 3
+
+    p.close()
     qapp.processEvents()

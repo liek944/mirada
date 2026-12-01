@@ -172,7 +172,6 @@ class MainWindow(QMainWindow):
         script_text: str,
         *,
         prev_device: str | None = None,
-        seek_word: int | None = None,
     ) -> None:
         if not self.conf["voice"]:
             self.voice.set_audio_sink(None)
@@ -197,15 +196,11 @@ class MainWindow(QMainWindow):
         lang = resolve_speech_lang(self.conf["speech_lang"], self._lang())
         if self.word_tracker.active and self.word_tracker.lang == lang:
             self.voice.set_audio_sink(self.word_tracker.push_audio)
-            if seek_word is not None:
-                self.word_tracker.seek(seek_word)
             return
 
         self.voice.set_audio_sink(None)
         if self.word_tracker.start(script_text, lang):
             self.voice.set_audio_sink(self.word_tracker.push_audio)
-            if seek_word is not None:
-                self.word_tracker.seek(seek_word)
             return
 
         code = self.word_tracker.error_code
@@ -235,11 +230,9 @@ class MainWindow(QMainWindow):
     def _on_prompter_voice_toggled(self):
         if self.prompter is None:
             return
-        seek_word = self.prompter.word_index_for_offset(self.prompter.offset)
         self._configure_audio_tracking(
             self.prompter.text,
             prev_device=self.conf["input_device"],
-            seek_word=seek_word,
         )
 
     def stop_prompter(self):
@@ -309,21 +302,9 @@ class MainWindow(QMainWindow):
                     and self.word_tracker.active
                     and self.word_tracker.lang == new_lang
                 )
-                if already_tracking_same:
-                    self._configure_audio_tracking(
-                        self.prompter.text,
-                        prev_device=old_device,
-                        seek_word=None,
-                    )
-                else:
-                    seek_word = self.prompter.word_index_for_offset(self.prompter.offset)
-                    self._configure_audio_tracking(
-                        self.prompter.text,
-                        prev_device=old_device,
-                        seek_word=seek_word,
-                    )
-                    self.prompter._target_offset = self.prompter.offset
-                    self.prompter._last_word_idx = seek_word
+                self._configure_audio_tracking(self.prompter.text, prev_device=old_device)
+                if not already_tracking_same:
+                    self.prompter.sync_to_offset()
                 self.prompter.wake()
 
     def show_help(self):

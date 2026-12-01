@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import pytest
 
-from mirada.aligner import ScriptAligner, ScriptWord, normalize_word, tokenize_script, word_similarity
+from mirada.aligner import (
+    ScriptAligner,
+    ScriptWord,
+    normalize_word,
+    tokenize_script,
+    word_index_for_block,
+    word_similarity,
+)
 
 
 def test_normalize_word_folds_accents_punctuation_and_apostrophes():
@@ -195,6 +202,8 @@ def test_aligner_seek_and_word_index_for_block():
     assert aligner.word_index_for_block(4) == 1
     # Block past all spoken words returns last word index so seek doesn't reset to -1
     assert aligner.word_index_for_block(5) == len(words) - 1
+    assert word_index_for_block(words, 3) == 1
+    assert word_index_for_block([], 0) == -1
 
     # Seek clamps bounds and clears buffered utterance state
     aligner.feed_partial("hello")
@@ -258,3 +267,38 @@ def test_aligner_partial_refinement_does_not_double_advance():
     assert prefix_aligner.feed_partial("go to") == 1
     assert prefix_aligner.feed_partial("go today") == 2
     assert prefix_aligner.feed_partial("go today event") == 3
+
+
+def test_aligner_skips_checked_prefix_on_off_script_partials(monkeypatch):
+    script = "Welcome everyone thanks today we demonstrate offline speech tracking without stalling"
+    words = tokenize_script(script)
+    aligner = ScriptAligner(words)
+
+    step_calls = 0
+    orig_step = aligner._step_match
+
+    def spy_step(tokens, end):
+        nonlocal step_calls
+        step_calls += 1
+        return orig_step(tokens, end)
+
+    monkeypatch.setattr(aligner, "_step_match", spy_step)
+
+    off_script = [f"chatter{i}" for i in range(60)]
+    for i in range(1, len(off_script) + 1):
+        assert aligner.feed_partial(" ".join(off_script[:i])) is None
+    assert step_calls == len(off_script)
+
+    # Repeating the identical 60-word off-script partial must perform zero _step_match calls
+    unchanged = " ".join(off_script)
+    for _ in range(10):
+        assert aligner.feed_partial(unchanged) is None
+    assert step_calls == len(off_script)
+
+    # Returning to script (including refining a partial final token) still matches with minimal work
+    assert aligner.feed_partial(unchanged + " welco") is None
+    assert step_calls == len(off_script) + 1
+    assert aligner.feed_partial(unchanged + " welcome") == 0
+    assert step_calls == len(off_script) + 2
+    assert aligner.feed_partial(unchanged + " welcome everyone thanks") == 2
+    assert step_calls == len(off_script) + 4

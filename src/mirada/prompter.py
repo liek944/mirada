@@ -19,7 +19,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QMenu, QSizeGrip, QWidget
 
-from .aligner import ScriptWord, tokenize_script
+from .aligner import ScriptWord, tokenize_script, word_index_for_block
 from .audio import VoiceMeter
 from .config import APP, DEFAULTS, is_hex_color, parse_sections
 from .geometry import fit_floating, notch_rect
@@ -61,6 +61,7 @@ class Prompter(QWidget):
         self.offset = 0.0
         self._target_offset = 0.0
         self._last_word_idx = -1
+        self._following_word = False
         self.words: list[ScriptWord] = []
         self.word_y: list[float] = []
         self.paused = False
@@ -218,6 +219,9 @@ class Prompter(QWidget):
             block = block.next()
             i += 1
         word_y: list[float] = []
+        last_blk = -1
+        cursor = 0
+        utf16_cursor = 0
         for w in self.words:
             entry = block_map.get(w.block_index)
             if entry is None:
@@ -226,10 +230,21 @@ class Prompter(QWidget):
             blk, top = entry
             blk_layout = blk.layout()
             blk_text = blk.text()
+            if w.block_index != last_blk:
+                last_blk = w.block_index
+                cursor = 0
+                utf16_cursor = 0
             if blk_layout is not None and blk_text:
-                # HTML <p> colapsa espacios repetidos; acotar char_start a block.text().
-                pos = min(w.char_start, max(0, len(blk_text) - 1))
-                line = blk_layout.lineForTextPosition(pos)
+                # HTML <p> colapsa espacios y QTextLayout indexa en unidades UTF-16.
+                pos = blk_text.find(w.raw, cursor)
+                if pos >= 0:
+                    utf16_pos = utf16_cursor + len(blk_text[cursor:pos].encode("utf-16-le", "surrogatepass")) // 2
+                    cursor = pos + len(w.raw)
+                    utf16_cursor = utf16_pos + len(w.raw.encode("utf-16-le", "surrogatepass")) // 2
+                else:
+                    fallback = min(w.char_start, len(blk_text) - 1)
+                    utf16_pos = len(blk_text[:fallback].encode("utf-16-le", "surrogatepass")) // 2
+                line = blk_layout.lineForTextPosition(utf16_pos)
                 word_y.append(top + line.y() if line.isValid() else top)
             else:
                 word_y.append(top)
@@ -239,7 +254,7 @@ class Prompter(QWidget):
             self.offset = max(0.0, self.section_y[anchor[0]] - 4 + anchor[1] * scale)
         elif self.offset > 0:
             self.offset *= scale
-        if self.using_word_tracking() and self._last_word_idx >= 0:
+        if self.using_word_tracking() and self._following_word and self._last_word_idx >= 0:
             self._target_offset = self.target_offset_for_word(self._last_word_idx)
         else:
             self._target_offset = self.offset
@@ -308,14 +323,9 @@ class Prompter(QWidget):
         idx = bisect_left(self.word_y, offset + self.reading_anchor() - 1e-3)
         return min(idx, len(self.word_y)) - 1
 
-    def _word_index_for_block(self, block_index: int) -> int:
-        for idx, w in enumerate(self.words):
-            if w.block_index >= block_index:
-                return idx - 1
-        return len(self.words) - 1
-
-    def _sync_manual_offset(self, seek_index: int | None = None) -> None:
+    def sync_to_offset(self, seek_index: int | None = None) -> None:
         idx = self.word_index_for_offset(self.offset) if seek_index is None else seek_index
+        self._following_word = False
         self._target_offset = self.offset
         self._last_word_idx = idx
         if self.tracker is not None and self.tracker.active:
@@ -325,7 +335,7 @@ class Prompter(QWidget):
         self.offset = 0.0
         self.paused = False
         self.countdown_end = time.monotonic() + int(self.conf["countdown"])
-        self._sync_manual_offset(-1)
+        self.sync_to_offset(-1)
 
     def toggle_pause(self):
         self.paused = not self.paused
@@ -339,7 +349,7 @@ class Prompter(QWidget):
         if 0 <= i < len(self.section_y):
             self.offset = max(0.0, self.section_y[i] - 4)
             block_idx = self.sections[i][1] if i < len(self.sections) else 0
-            self._sync_manual_offset(self._word_index_for_block(block_idx))
+            self.sync_to_offset(word_index_for_block(self.words, block_idx))
 
     def current_section(self) -> int:
         cur = -1
@@ -376,10 +386,10 @@ class Prompter(QWidget):
             self.change_speed(-10)
         elif cmd == "fwd":
             self.offset = min(self.max_offset(), self.offset + self.text_rect().height() * 0.5)
-            self._sync_manual_offset()
+            self.sync_to_offset()
         elif cmd == "back":
             self.offset = max(0.0, self.offset - self.text_rect().height() * 0.5)
-            self._sync_manual_offset()
+            self.sync_to_offset()
         elif cmd == "restart":
             self.restart()
         elif cmd == "section":
@@ -412,6 +422,7 @@ class Prompter(QWidget):
                 widx = self.tracker.word_index
                 if widx != self._last_word_idx and widx >= 0:
                     self._last_word_idx = widx
+                    self._following_word = True
                     self._target_offset = self.target_offset_for_word(widx)
                 diff = self._target_offset - self.offset
                 if abs(diff) <= 0.5:
@@ -424,6 +435,7 @@ class Prompter(QWidget):
             moving = self.moving()
             if moving:
                 self.offset = min(self.max_offset(), self.offset + float(self.conf["speed"]) * dt)
+            self._following_word = False
             self._target_offset = self.offset
             if moving or now < self.countdown_end:
                 interval = FPS_MOVING
@@ -469,7 +481,7 @@ class Prompter(QWidget):
                 self.voice.start(self.conf["input_device"])
             self.voice_toggled.emit()
             if self.conf["voice"]:
-                self._sync_manual_offset()
+                self.sync_to_offset()
         elif k == K.Key_M:
             self.conf["mirror"] = not self.conf["mirror"]
         elif k == K.Key_N:
@@ -491,7 +503,7 @@ class Prompter(QWidget):
             return
         self.wake()
         self.offset = max(0.0, min(self.max_offset(), self.offset - dy * 0.4))
-        self._sync_manual_offset()
+        self.sync_to_offset()
 
     def enterEvent(self, e):
         self.wake()

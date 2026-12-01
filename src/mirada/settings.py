@@ -52,7 +52,6 @@ class SettingsDialog(QDialog):
         self.conf = conf
         self._lang = conf.get("language", "es")  # idioma fijo durante el diálogo; aplica al aceptar
         self._dl_cancel = threading.Event()
-        self._dl_thread: threading.Thread | None = None
         self._dl_lang = ""
         self._downloading = False
         self._dl_progress.connect(self._on_dl_progress)
@@ -346,14 +345,12 @@ class SettingsDialog(QDialog):
         self._downloading = True
         self._update_voice_controls()
         self.model_status.setText(self._t("settings.model_downloading", progress="0 %"))
-        t = threading.Thread(
+        threading.Thread(
             target=self._run_download,
             args=(lang, cancel),
             daemon=True,
             name="mirada-model-download",
-        )
-        self._dl_thread = t
-        t.start()
+        ).start()
 
     def _run_download(self, lang: str, cancel: threading.Event) -> None:
         def on_progress(downloaded: int, total: int) -> None:
@@ -390,7 +387,6 @@ class SettingsDialog(QDialog):
     def _on_dl_done(self, ok: bool, err: str) -> None:
         cancelled = self._dl_cancel.is_set()
         self._downloading = False
-        self._dl_thread = None
         self._dl_lang = ""
         self._update_voice_controls()
         if not ok:

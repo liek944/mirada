@@ -53,6 +53,14 @@ def tokenize_script(text: str) -> list[ScriptWord]:
     return words
 
 
+def word_index_for_block(words: list[ScriptWord], block_index: int) -> int:
+    """Devuelve el índice anterior a la primera palabra desde `block_index` (o el último si no hay)."""
+    for i, word in enumerate(words):
+        if word.block_index >= block_index:
+            return i - 1
+    return len(words) - 1
+
+
 def _levenshtein(a: str, b: str) -> int:
     if len(a) < len(b):
         a, b = b, a
@@ -181,11 +189,19 @@ class ScriptAligner:
     def feed_partial(self, text: str) -> int | None:
         """Procesa texto parcial acumulado del ASR y devuelve el nuevo cursor si avanzó."""
         tokens = [norm for m in _TOKEN_RE.finditer(text) if (norm := normalize_word(m.group(0)))]
+        prev_tokens = self._utt_tokens
+        prev_consumed = self._utt_consumed
+        full_common = 0
+        limit = min(len(prev_tokens), len(tokens))
+        while full_common < limit and prev_tokens[full_common] == tokens[full_common]:
+            full_common += 1
+
         self._utt_consumed = self._consumed_prefix(tokens)
         self._utt_tokens = tokens
 
+        start = max(self._utt_consumed, full_common) if self._utt_consumed >= prev_consumed else self._utt_consumed
         start_cursor = self.cursor
-        for end in range(self._utt_consumed + 1, len(tokens) + 1):
+        for end in range(start + 1, len(tokens) + 1):
             matched = self._step_match(tokens, end)
             if matched is not None:
                 self.cursor = matched
@@ -210,7 +226,4 @@ class ScriptAligner:
 
     def word_index_for_block(self, block_index: int) -> int:
         """Devuelve el índice anterior a la primera palabra desde `block_index` (o el último si no hay)."""
-        for i, word in enumerate(self.words):
-            if word.block_index >= block_index:
-                return i - 1
-        return len(self.words) - 1
+        return word_index_for_block(self.words, block_index)
