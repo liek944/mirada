@@ -15,6 +15,7 @@
 - **Voice tracking:** scrolls only while you speak. It measures volume locally and never sends audio anywhere.
 - **Sections:** lines starting with `#` become sections you can jump to.
 - **Remote control** from your phone on the same Wi-Fi (optional, off by default).
+- **Language:** Spanish and English interface (configurable in **Settings**).
 - Mirror mode, countdown, text color and size, background opacity.
 
 ## Install
@@ -54,7 +55,7 @@ Uninstall with `bash uninstall.sh`. Add `--purge` to also delete `~/.config/mira
 
 ## Usage
 
-Open **Mirada** from the menu or run `mirada`. Write or paste your script, then press **▶ Iniciar prompter** (Ctrl+Enter).
+Open **Mirada** from the menu or run `mirada`. Write or paste your script, then press **▶ Start prompter** (Ctrl+Enter).
 
 | Key | Action |
 |---|---|
@@ -70,17 +71,17 @@ Open **Mirada** from the menu or run `mirada`. Write or paste your script, then 
 | + / − | Font size |
 | Esc | Close the prompter |
 
-The interface is currently in Spanish. Translations are welcome.
+The interface is available in Spanish and English (switch in **Settings → Language**). Additional translations are welcome.
 
 ### Screens, camera and panels
 
-In **Ajustes** (Settings) you can pick which monitor the prompter uses, where your camera is (center, left, right or an exact percentage) and whether the notch goes below a top panel (default) or over it (for auto-hiding panels). The notch width is a percentage of the screen, so it looks right on a 1366 px laptop and on a 4K monitor. Mirada repositions itself when the resolution, panel or monitors change, and redraws less often while paused to save battery.
+In **Settings** you can pick the interface language, which monitor the prompter uses, where your camera is (center, left, right or an exact percentage) and whether the notch goes below a top panel (default) or over it (for auto-hiding panels). The notch width is a percentage of the screen, so it looks right on a 1366 px laptop and on a 4K monitor. Mirada repositions itself when the resolution, panel or monitors change, and redraws less often while paused to save battery.
 
 ## Limitations on Linux
 
 - **Wayland:** Mirada runs through XWayland so it can stay pinned on top. Set `MIRADA_WAYLAND=1` to force native Wayland, which may lose always-on-top.
 - **Screen sharing:** Linux has no standard way to hide a window from captures. Share a single window instead of the whole screen.
-- **Voice:** it detects that you're speaking from the volume; it doesn't recognize words. In a noisy room, use the 3-second noise calibration in Settings (*Calibrar con 3 s de silencio*).
+- **Voice:** it detects that you're speaking from the volume; it doesn't recognize words. In a noisy room, use the 3-second noise calibration in Settings (*Calibrate with 3 s of silence*).
 
 ## Development
 

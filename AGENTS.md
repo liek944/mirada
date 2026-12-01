@@ -1,0 +1,37 @@
+# Mirada — Agent Rules
+
+## Before any task
+
+Read [SPEC.md](SPEC.md) in full. If it conflicts with my chat
+message, the file wins — flag the conflict and stop.
+
+## Hard rules
+
+- Implement exactly one active milestone (`I18N-01` and `HARDEN-01` through `HARDEN-04` in [SPEC.md](SPEC.md)) per session. Stop at its boundary.
+- No library outside the approved stack without asking (Python 3.10+, `PySide6-Essentials>=6.6`, `numpy>=1.24`, `sounddevice>=0.4.6`; dev tools `pytest>=8`, `ruff>=0.6`; packaging via `hatchling>=1.24`, `uv`, `dpkg-deb`, `appimagetool`, `shellcheck`, `desktop-file-utils`, `appstream`).
+- Virtual Environment, Lint & Test Execution: Run tests headless with `QT_QPA_PLATFORM=offscreen pytest -v` (using the project `.venv` when created, or `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"` if using the `install.sh` environment) and lint with `ruff check .` (target `py310`, max line length 120). Maintain zero regressions across all 5 test suites in `tests/` (`43/43` tests passing baseline).
+- Qt-Free Core Logic Boundary: Keep non-UI business logic strictly free of `PySide6` imports inside `src/mirada/config.py`, `src/mirada/audio.py`, `src/mirada/geometry.py`, and `src/mirada/i18n.py`, covered by direct unit tests.
+- Configuration & Persistence Safety: Validate and clamp every user setting inside `config.sanitize()` (including `#RRGGBB` hex colors for `text_color` / `accent_color`), persist `config.json` and `guion.md` atomically via temp-file `replace()`, restrict `config.json` permissions to `0600` (contains `remote_token`), and never throw unhandled `OSError`s out of Qt file open/save slots.
+- Prompter Rendering & Qt Signal Lifecycle: Escape and validate any dynamic strings interpolated into `QTextDocument.setHtml()`. Never connect long-lived `QGuiApplication` / `QScreen` signals to undisconnected Python lambdas on `WA_DeleteOnClose` widgets (`Prompter`), and always guard `target_screen()` against `None` when no screen is available.
+- Wayland / X11 & Multi-Monitor Geometry Invariants: Preserve `setup_platform()` defaulting to `QT_QPA_PLATFORM=xcb` under Wayland unless `MIRADA_WAYLAND=1` or `QT_QPA_PLATFORM` is already set. Preserve `notch_rect()` percentage-width scaling, panel-aware top offset (`below` vs `over`), camera-position clamping, and `fit_floating()` off-screen recovery.
+- Voice Tracking & Audio Thread Safety: `VoiceMeter._cb()` executes on the PortAudio callback thread — never block in the callback or race unsafely with the Qt thread over `_samples` (`begin_capture()` / `end_capture()`). Always degrade gracefully to fixed-speed scrolling when PortAudio or a microphone is absent (`AUDIO_OK = False`), and never silently alter `HOLD_SECONDS`, `threshold_for()`, or P90 `calibrate()` behavior outside milestone scope.
+- Local Remote Control Security & Error Honesty: Always authenticate remote HTTP requests via `secrets.compare_digest()` against a token of at least 16 chars, restrict POST `/api/cmd` strictly to the `COMMANDS` allowlist, keep `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` headers, and never store or display port-bind error strings as if they were a clickable remote URL.
+- Bilingual i18n Parity (`es` / `en`): Every key in `src/mirada/i18n.py:TEXTS` must provide non-empty `(es, en)` strings with identical `{placeholder}` field sets (enforced by `tests/test_config.py::test_language_option_and_translations`). Never overwrite a user-edited script when switching UI language.
+- Packaging, Metadata & Release Parity: Keep `__version__` in `src/mirada/__init__.py` synchronized with the latest `<release>` entry in `data/io.github.jleiva831.mirada.metainfo.xml` and `CHANGELOG.md`. Preserve launcher isolation (`python3 -I -B`), bundled third-party license notices, and clean `desktop-file-validate`, `appstreamcli validate --no-net`, and `shellcheck` checks.
+- Code Style & Inspection Discipline: Never guess a PySide6 method signature, config key, or i18n key — inspect `src/mirada/` and `tests/` first. Keep comments and code consistent with the language of the file being edited (`CONTRIBUTING.md`).
+
+## Definition of done for a milestone
+
+1. `ruff check .` passes with 0 errors.
+2. `QT_QPA_PLATFORM=offscreen pytest -v` passes with 0 failures, including all existing suites (43 baseline across 5 suites) and new unit/smoke tests for this milestone.
+3. `desktop-file-validate data/mirada.desktop` and `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` pass with 0 errors (plus `shellcheck packaging/*.sh packaging/test/*.sh` whenever packaging scripts are touched).
+4. Deliverables specified in [SPEC.md](SPEC.md) for the active milestone are verified in runtime/terminal.
+5. [SPEC.md](SPEC.md) and [PROGRESS.md](PROGRESS.md) updated with deliverable summary, test counts, and completed checklists.
+6. Committed on branch `feat/<ID>-<name>`, `fix/<ID>-<name>`, or `chore/<ID>-<name>` with a descriptive conventional commit message.
+
+## Do not
+
+- Refactor or alter code outside this milestone's designated scope.
+- "Improve" or silently modify existing voice calibration formulas, geometry clamping math, config defaults/keys, or packaging license/isolation scripts without explicit instruction or active [SPEC.md](SPEC.md) milestone scope.
+- Import `PySide6` inside Qt-free modules (`config.py`, `audio.py`, `geometry.py`, `i18n.py`).
+- Mark work complete that you have not executed and verified in the terminal.

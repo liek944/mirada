@@ -37,6 +37,14 @@ def test_page_and_state(bridge):
     assert json.loads(_req(f"{bridge.base}/api/state?t={TOKEN}").read())["speed"] == 42
 
 
+def test_page_english(bridge):
+    bridge.lang = "en"
+    page = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert '<html lang="en">' in page
+    assert "Pause / resume" in page
+    assert "Prompter closed" in page
+
+
 def test_command_emits_signal(bridge):
     got = []
     bridge.command.connect(lambda c, i: got.append((c, i)))

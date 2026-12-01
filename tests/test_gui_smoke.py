@@ -112,3 +112,36 @@ def test_calibration_flow(qapp, tmp_path, monkeypatch):
     d.start_calibration()
     d.reject()
     d._calib_tick()
+
+
+def test_switch_language_to_english(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from mirada.app import MainWindow
+    from mirada.settings import SettingsDialog
+
+    w = MainWindow()
+    w.conf["voice"] = False
+    assert w._actions[0][0].text() == "▶ Iniciar prompter"
+
+    d = SettingsDialog(w.conf, w)
+    d.language.setCurrentIndex(d.language.findData("en"))
+    d.apply()
+    w.apply_language("es")
+
+    assert w.conf["language"] == "en"
+    assert w._actions[0][0].text() == "▶ Start prompter"
+    assert "words" in w.status.currentMessage()
+    assert "# Opening" in w.editor.toPlainText()
+
+    # Reopening Settings shows English UI
+    d_en = SettingsDialog(w.conf, w)
+    assert d_en.windowTitle() == "Mirada Settings"
+    assert d_en.mode.itemText(1) == "Floating window"
+
+    # Switching back does not overwrite user-edited text
+    w.editor.setPlainText("# My custom script\nHello")
+    w.conf["language"] = "es"
+    w.apply_language("en")
+    assert w.editor.toPlainText() == "# My custom script\nHello"
+
+    w.close()

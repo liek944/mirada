@@ -6,6 +6,8 @@ import os
 import secrets
 from pathlib import Path
 
+from .i18n import LANG_CODES, tr
+
 APP = "Mirada"
 
 
@@ -23,6 +25,7 @@ def script_file() -> Path:
 
 
 DEFAULTS: dict = {
+    "language": "es",           # es | en
     "mode": "notch",            # notch | floating
     "notch_width_pct": 32,      # % del ancho de la pantalla
     "notch_height": 150,
@@ -61,19 +64,9 @@ RANGES: dict[str, tuple[int, int]] = {
 
 MODES = ("notch", "floating")
 PANEL_MODES = ("below", "over")
+LANGUAGES = LANG_CODES
 
-SAMPLE = """# Apertura
-Hola a todos, gracias por estar aquí.
-Hoy les voy a mostrar cómo funciona Mirada, un teleprompter para Linux.
-
-# Cómo funciona
-El texto avanza mientras hablas y se detiene cuando haces una pausa.
-Si pasas el mouse por encima, se pausa. Con las flechas cambias la velocidad.
-
-# Cierre
-Las líneas que empiezan con # crean secciones. Puedes saltar entre ellas con las teclas 1 a 9.
-¡Gracias!
-"""
+SAMPLE = tr("es", "sample")
 
 
 def new_token() -> str:
@@ -94,7 +87,7 @@ def sanitize(raw: object) -> dict:
             if isinstance(val, bool):
                 conf[key] = val
         elif isinstance(default, int):
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
+            if isinstance(val, int | float) and not isinstance(val, bool):
                 lo, hi = RANGES.get(key, (-(10**9), 10**9))
                 conf[key] = max(lo, min(hi, int(val)))
         elif isinstance(default, str):
@@ -102,8 +95,10 @@ def sanitize(raw: object) -> dict:
                 conf[key] = val
         elif isinstance(default, list):
             if (isinstance(val, list) and len(val) == len(default)
-                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in val)):
+                    and all(isinstance(x, int | float) and not isinstance(x, bool) for x in val)):
                 conf[key] = [int(x) for x in val]
+    if conf["language"] not in LANGUAGES:
+        conf["language"] = DEFAULTS["language"]
     if conf["mode"] not in MODES:
         conf["mode"] = DEFAULTS["mode"]
     if conf["panel_mode"] not in PANEL_MODES:
@@ -130,13 +125,13 @@ def save_conf(conf: dict) -> None:
     tmp.replace(path)
 
 
-def parse_sections(text: str) -> list[tuple[str, int]]:
+def parse_sections(text: str, lang: str = "es") -> list[tuple[str, int]]:
     """Devuelve [(título, índice_de_línea)] para líneas que empiezan con #."""
     out: list[tuple[str, int]] = []
     for i, line in enumerate(text.splitlines()):
         s = line.strip()
         if s.startswith("#"):
-            out.append((s.lstrip("#").strip() or f"Sección {len(out) + 1}", i))
+            out.append((s.lstrip("#").strip() or tr(lang, "section.default", n=len(out) + 1), i))
     return out
 
 

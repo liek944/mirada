@@ -15,6 +15,7 @@
 - **Seguimiento por voz:** avanza solo mientras hablas (detecta volumen; no envía audio a ningún lado).
 - **Secciones:** las líneas que empiezan con `#` se convierten en secciones a las que puedes saltar.
 - **Control remoto** desde el teléfono en la misma Wi-Fi (opcional, desactivado por defecto).
+- **Idioma:** interfaz en español e inglés (configurable en **Ajustes**).
 - Modo espejo, cuenta regresiva, color y tamaño de letra, opacidad.
 
 ## Instalar

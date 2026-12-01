@@ -80,3 +80,22 @@ def test_old_pixel_width_is_ignored():
     conf = sanitize({"notch_width": 620})
     assert "notch_width" not in conf
     assert conf["notch_width_pct"] == DEFAULTS["notch_width_pct"]
+
+
+def test_language_option_and_translations():
+    from string import Formatter
+
+    from mirada.i18n import TEXTS, tr
+
+    assert sanitize({"language": "en"})["language"] == "en"
+    assert sanitize({"language": "fr"})["language"] == "es"
+    assert sanitize({"language": 123})["language"] == "es"
+    assert parse_sections("#\n", lang="en") == [("Section 1", 0)]
+    assert tr("unknown", "action.settings") == "Ajustes"
+
+    fmt = Formatter()
+    for key, (es, en) in TEXTS.items():
+        assert es and en, key
+        es_fields = {f for _, f, _, _ in fmt.parse(es) if f is not None}
+        en_fields = {f for _, f, _, _ in fmt.parse(en) if f is not None}
+        assert es_fields == en_fields, key

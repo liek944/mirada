@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Interfaz bilingüe (español / inglés)**: selector de idioma en Ajustes que traduce editor, ajustes, prompter, ayuda y control remoto sin sobreescribir guiones editados.
 - **AppImage actualizable**: el AppImage trae información de actualización y cada versión publica su `.zsync`, así que se puede actualizar con [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) o Gear Lever descargando solo lo que cambió.
 - **Metadatos AppStream** (`io.github.jleiva831.mirada.metainfo.xml`) en el `.deb` y el AppImage: los centros de software y catálogos de AppImage muestran descripción, capturas y versiones.
 - El lanzador ya no declara dos categorías principales, que podían hacer aparecer Mirada dos veces en el menú.

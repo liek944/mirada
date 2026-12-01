@@ -11,24 +11,13 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBo
 
 from . import __version__
 from .audio import AUDIO_OK, VoiceMeter
-from .config import APP, SAMPLE, load_conf, parse_sections, reading_minutes, save_conf, script_file
+from .config import APP, load_conf, parse_sections, reading_minutes, save_conf, script_file
+from .i18n import tr
 from .prompter import Prompter
 from .remote import RemoteBridge
 from .settings import SettingsDialog
 
-HELP = """Atajos en el prompter:
-  Espacio        pausar / reanudar
-  ↑ / ↓          más rápido / más lento
-  RePág / AvPág  sección anterior / siguiente
-  1-9            saltar a la sección N
-  Inicio         volver al principio (con cuenta regresiva)
-  V              activar / desactivar seguimiento por voz
-  M              modo espejo
-  + / -          tamaño de letra
-  N              alternar modo notch / flotante
-  ← / →          mover el notch para alinearlo con la cámara (Shift: más rápido)
-  Esc            cerrar prompter
-Rueda del mouse: desplazamiento manual. Pasar el mouse encima: pausa."""
+HELP = tr("es", "help.body")
 
 
 class MainWindow(QMainWindow):
@@ -50,39 +39,40 @@ class MainWindow(QMainWindow):
         f.setStyleHint(QFont.StyleHint.Monospace)
         f.setPointSize(12)
         self.editor.setFont(f)
-        self.editor.setPlaceholderText("Escribe o pega tu guion aquí. Usa # Título para crear secciones.")
         try:
             self.editor.setPlainText(script_file().read_text(encoding="utf-8"))
         except Exception:
-            self.editor.setPlainText(SAMPLE)
+            self.editor.setPlainText(self._t("sample"))
         self.setCentralWidget(self.editor)
 
-        tb = QToolBar("Principal")
-        tb.setMovable(False)
-        self.addToolBar(tb)
+        self.toolbar = QToolBar(self._t("toolbar.main"))
+        self.toolbar.setMovable(False)
+        self.addToolBar(self.toolbar)
+        self._actions: list[tuple[QAction, str]] = []
 
-        def act(label, slot, shortcut=None):
-            a = QAction(label, self)
+        def act(key, slot, shortcut=None):
+            a = QAction(self._t(key), self)
             a.triggered.connect(slot)
             if shortcut:
                 a.setShortcut(QKeySequence(shortcut))
-            tb.addAction(a)
+            self.toolbar.addAction(a)
+            self._actions.append((a, key))
             return a
 
-        act("▶ Iniciar prompter", self.start_prompter, "Ctrl+Return")
-        act("■ Detener", self.stop_prompter, "Ctrl+.")
-        tb.addSeparator()
-        act("Abrir…", self.open_file, "Ctrl+O")
-        act("Guardar", self.save_file, "Ctrl+S")
-        act("Guardar como…", self.save_as)
-        tb.addSeparator()
-        act("Ajustes", self.open_settings, "Ctrl+,")
-        act("Ayuda", self.show_help, "F1")
+        act("action.start", self.start_prompter, "Ctrl+Return")
+        act("action.stop", self.stop_prompter, "Ctrl+.")
+        self.toolbar.addSeparator()
+        act("action.open", self.open_file, "Ctrl+O")
+        act("action.save", self.save_file, "Ctrl+S")
+        act("action.save_as", self.save_as)
+        self.toolbar.addSeparator()
+        act("action.settings", self.open_settings, "Ctrl+,")
+        act("action.help", self.show_help, "F1")
 
         self.status = QStatusBar()
         self.setStatusBar(self.status)
         self.editor.textChanged.connect(self.update_status)
-        self.update_status()
+        self.apply_language()
         self.apply_remote()
 
         self.autosave = QTimer(self)
@@ -92,6 +82,24 @@ class MainWindow(QMainWindow):
         self.state_timer = QTimer(self)
         self.state_timer.timeout.connect(self.push_state)
         self.state_timer.start(500)
+
+    def _lang(self) -> str:
+        return self.conf.get("language", "es")
+
+    def _t(self, key: str, **kw: object) -> str:
+        return tr(self._lang(), key, **kw)
+
+    def apply_language(self, old_lang: str | None = None):
+        lang = self._lang()
+        self.toolbar.setWindowTitle(self._t("toolbar.main"))
+        for action, key in self._actions:
+            action.setText(self._t(key))
+        self.editor.setPlaceholderText(self._t("editor.placeholder"))
+        # Si el usuario aún tiene el guion de ejemplo sin editar, cambiarlo al nuevo idioma.
+        if old_lang and old_lang != lang and self.editor.toPlainText().strip() == tr(old_lang, "sample").strip():
+            self.editor.setPlainText(self._t("sample"))
+        self.remote.lang = lang
+        self.update_status()
 
     # ---------- archivos ----------
     def save_internal(self):
@@ -103,8 +111,8 @@ class MainWindow(QMainWindow):
             pass
 
     def open_file(self):
-        fn, _ = QFileDialog.getOpenFileName(self, "Abrir guion", str(Path.home()),
-                                            "Texto (*.txt *.md);;Todos (*)")
+        fn, _ = QFileDialog.getOpenFileName(self, self._t("file.open_title"), str(Path.home()),
+                                            self._t("file.open_filter"))
         if fn:
             self.path = Path(fn)
             self.editor.setPlainText(self.path.read_text(encoding="utf-8", errors="replace"))
@@ -114,11 +122,12 @@ class MainWindow(QMainWindow):
         if self.path is None:
             return self.save_as()
         self.path.write_text(self.editor.toPlainText(), encoding="utf-8")
-        self.status.showMessage(f"Guardado en {self.path}", 3000)
+        self.status.showMessage(self._t("status.saved", path=self.path), 3000)
 
     def save_as(self):
-        fn, _ = QFileDialog.getSaveFileName(self, "Guardar guion", str(Path.home() / "guion.md"),
-                                            "Markdown (*.md);;Texto (*.txt)")
+        fn, _ = QFileDialog.getSaveFileName(self, self._t("file.save_title"),
+                                            str(Path.home() / self._t("file.save_default")),
+                                            self._t("file.save_filter"))
         if fn:
             self.path = Path(fn)
             self.save_file()
@@ -131,7 +140,7 @@ class MainWindow(QMainWindow):
         self.voice.set_sensitivity(self.conf["sensitivity"])
         if self.conf["voice"]:
             if not self.voice.start(self.conf["input_device"]):
-                self.status.showMessage(f"Micrófono no disponible, avance a velocidad fija: {self.voice.error}", 8000)
+                self.status.showMessage(self._t("status.no_mic", err=self.voice.error), 8000)
         self.prompter = Prompter(self.conf, self.editor.toPlainText(), self.voice)
         self.prompter.closed.connect(self.on_prompter_closed)
         self.prompter.show()
@@ -151,7 +160,9 @@ class MainWindow(QMainWindow):
     # ---------- remoto ----------
     def apply_remote(self):
         if self.conf["remote"]:
-            self.remote_url = self.remote.start(int(self.conf["remote_port"]), self.conf["remote_token"])
+            self.remote_url = self.remote.start(
+                int(self.conf["remote_port"]), self.conf["remote_token"], lang=self._lang()
+            )
         else:
             self.remote.stop()
             self.remote_url = ""
@@ -170,36 +181,39 @@ class MainWindow(QMainWindow):
             "open": p is not None,
             "paused": bool(p.paused) if p else True,
             "speed": int(self.conf["speed"]),
-            "sections": [n for n, _ in parse_sections(self.editor.toPlainText())],
+            "sections": [n for n, _ in parse_sections(self.editor.toPlainText(), self._lang())],
         }
 
     # ---------- ajustes / ayuda ----------
     def open_settings(self):
+        old_lang = self._lang()
         d = SettingsDialog(self.conf, self)
         if d.exec():
             d.apply()
             save_conf(self.conf)
             self.voice.set_sensitivity(self.conf["sensitivity"])
+            self.apply_language(old_lang)
             self.apply_remote()
             if self.prompter is not None:
+                self.prompter.sections = parse_sections(self.prompter.text, self._lang())
                 self.prompter.build_doc()
                 self.prompter.apply_mode()
 
     def show_help(self):
-        txt = f"{APP} {__version__}\n\n{HELP}"
+        txt = f"{APP} {__version__}\n\n{self._t('help.body')}"
         if self.remote_url:
-            txt += f"\n\nControl remoto: abre en tu teléfono\n{self.remote_url}"
-        QMessageBox.information(self, "Ayuda de Mirada", txt)
+            txt += self._t("help.remote", url=self.remote_url)
+        QMessageBox.information(self, self._t("help.title"), txt)
 
     def update_status(self):
-        n = len(parse_sections(self.editor.toPlainText()))
+        n = len(parse_sections(self.editor.toPlainText(), self._lang()))
         words = len(self.editor.toPlainText().split())
         mins = reading_minutes(self.editor.toPlainText())
-        msg = f"{words} palabras · ~{mins:.1f} min a 140 ppm · {n} secciones"
+        msg = self._t("status.summary", words=words, mins=mins, n=n)
         if self.remote_url:
-            msg += f" · Remoto: {self.remote_url}"
+            msg += self._t("status.remote", url=self.remote_url)
         if not AUDIO_OK:
-            msg += " · Sin audio (instala PortAudio)"
+            msg += self._t("status.no_audio")
         self.status.showMessage(msg)
 
     def closeEvent(self, e):
@@ -231,7 +245,7 @@ def main():
         print(f"mirada {__version__}")
         return
     if "--help" in sys.argv or "-h" in sys.argv:
-        print("Uso: mirada [--start] [--version]\n  --start   abre el prompter directamente")
+        print(tr(load_conf()["language"], "cli.usage"))
         return
     setup_platform()
     app = QApplication(sys.argv)

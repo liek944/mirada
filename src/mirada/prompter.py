@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QMenu, QSizeGrip, QWidget
 from .audio import VoiceMeter
 from .config import APP, parse_sections
 from .geometry import fit_floating, notch_rect
+from .i18n import tr
 
 # Intervalos del temporizador (ms): fluido al avanzar, más lento en reposo para
 # ahorrar batería.
@@ -42,7 +43,7 @@ class Prompter(QWidget):
         self.conf = conf
         self.voice = voice
         self.text = text
-        self.sections = parse_sections(text)
+        self.sections = parse_sections(text, conf.get("language", "es"))
         self.offset = 0.0
         self.paused = False
         self.hovering = False
@@ -357,18 +358,21 @@ class Prompter(QWidget):
     def mouseReleaseEvent(self, e):
         self._drag = None
 
+    def _t(self, key: str, **kw: object) -> str:
+        return tr(self.conf.get("language", "es"), key, **kw)
+
     def contextMenuEvent(self, e):
         m = QMenu(self)
-        m.addAction("Pausar / reanudar (Espacio)", self.toggle_pause)
-        m.addAction("Desde el inicio (Inicio)", self.restart)
+        m.addAction(self._t("prompter.menu_pause"), self.toggle_pause)
+        m.addAction(self._t("prompter.menu_restart"), self.restart)
         if self.sections:
-            sm = m.addMenu("Ir a sección")
+            sm = m.addMenu(self._t("prompter.menu_section"))
             for i, (name, _) in enumerate(self.sections):
                 sm.addAction(f"{i + 1}. {name}", lambda i=i: self.jump_section(i))
         m.addSeparator()
-        m.addAction("Cambiar modo notch / flotante (N)", self.toggle_mode)
-        m.addAction("Espejo (M)", lambda: self.conf.__setitem__("mirror", not self.conf["mirror"]))
-        m.addAction("Cerrar (Esc)", self.close)
+        m.addAction(self._t("prompter.menu_mode"), self.toggle_mode)
+        m.addAction(self._t("prompter.menu_mirror"), lambda: self.conf.__setitem__("mirror", not self.conf["mirror"]))
+        m.addAction(self._t("prompter.menu_close"), self.close)
         m.exec(e.globalPos())
 
     def closeEvent(self, e):
@@ -453,9 +457,10 @@ class Prompter(QWidget):
         p.setFont(f)
         status = f"{int(c['speed'])} px/s"
         if c["voice"]:
-            status += " · voz" if self.voice.stream is not None else " · sin micrófono"
+            key = "prompter.status_voice" if self.voice.stream is not None else "prompter.status_no_mic"
+            status += self._t(key)
         if self.hovering and c["hover_pause"]:
-            status += " · pausa (mouse)"
+            status += self._t("prompter.status_hover")
         p.drawText(QRectF(10, 4, w / 2, 16), Qt.AlignmentFlag.AlignLeft, status)
 
         # cuenta regresiva
